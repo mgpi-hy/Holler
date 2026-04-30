@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+model="${1:-${HOLLER_CODEX_MODEL:-gpt-5.5}}"
+tmp="$(mktemp)"
+cleanup() {
+  rm -f "$tmp"
+}
+trap cleanup EXIT
+
+codex exec \
+  --model "$model" \
+  --sandbox read-only \
+  --skip-git-repo-check \
+  --output-last-message "$tmp" \
+  - >/dev/null
+
+cat "$tmp"

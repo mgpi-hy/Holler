@@ -1,0 +1,12 @@
+BackendConfig(
+    backends: {
+        "custom-cli": BackendEntry(
+            client_type: CommandCli(
+                command: "gemini",
+                args: ["--prompt-from-stdin"],
+            ),
+        ),
+    },
+    routes: [],
+    default_backend: "custom-cli",
+)

@@ -1,0 +1,167 @@
+@import "tailwindcss";
+
+@theme {
+  --color-bg: #fbfbfa;
+  --color-surface: #f3f3f0;
+  --color-surface-elevated: #ebebe6;
+  --color-text-primary: rgba(26, 26, 26, 0.9);
+  --color-text-secondary: rgba(26, 26, 26, 0.58);
+  --color-border: rgba(26, 26, 26, 0.12);
+  --color-border-strong: rgba(26, 26, 26, 0.22);
+  --color-red-semantic: #c2453e;
+  --color-green-semantic: #3a7d44;
+  --color-amber-semantic: #b5860d;
+  --color-blue-accent: #3b6ec2;
+  --color-violet-register: #7c659f;
+  --color-ink: #1a1a1a;
+  --font-sans: 'Inter', system-ui, -apple-system, sans-serif;
+  --font-mono: 'JetBrains Mono', 'Fira Code', ui-monospace, monospace;
+}
+
+.dark {
+  --color-bg: #151617;
+  --color-surface: #202225;
+  --color-surface-elevated: #2a2d31;
+  --color-text-primary: rgba(246, 244, 238, 0.92);
+  --color-text-secondary: rgba(246, 244, 238, 0.62);
+  --color-border: rgba(246, 244, 238, 0.13);
+  --color-border-strong: rgba(246, 244, 238, 0.25);
+  --color-red-semantic: #ff746b;
+  --color-green-semantic: #8ccc85;
+  --color-amber-semantic: #e2b84c;
+  --color-blue-accent: #83a9f4;
+  --color-violet-register: #bca5e3;
+  --color-ink: #f6f4ee;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  font-family: var(--font-sans);
+  color: var(--color-text-primary);
+  background: var(--color-bg);
+  line-height: 1.55;
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+button,
+input,
+textarea,
+select {
+  font: inherit;
+}
+
+button {
+  cursor: pointer;
+}
+
+::selection {
+  background: color-mix(in srgb, var(--color-blue-accent) 18%, transparent);
+}
+
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: rgba(26, 26, 26, 0.16);
+  border-radius: 3px;
+}
+
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(26, 26, 26, 0.28);
+}
+
+.stage-grid {
+  background: var(--color-surface);
+}
+
+.fine-print {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0;
+  text-transform: uppercase;
+}
+
+.reader-text {
+  font-family: Charter, 'Iowan Old Style', Georgia, serif;
+  font-size: 17px;
+  line-height: 1.9;
+  color: var(--color-text-primary);
+}
+
+.story-map-lane {
+  position: relative;
+  display: grid;
+  gap: 22px;
+}
+
+.story-map-lane::before {
+  content: "";
+  position: absolute;
+  top: 26px;
+  bottom: 26px;
+  left: 45px;
+  width: 1px;
+  background: var(--color-border-strong);
+}
+
+.story-node {
+  position: relative;
+}
+
+.story-node::before {
+  content: "";
+  position: absolute;
+  top: 25px;
+  left: -6px;
+  width: 11px;
+  height: 11px;
+  border: 1px solid var(--color-blue-accent);
+  background: var(--color-bg);
+}
+
+.surface {
+  background: var(--color-bg);
+  border: 1px solid var(--color-border);
+}
+
+.control {
+  border: 1px solid var(--color-border);
+  background: var(--color-bg);
+  color: var(--color-text-primary);
+}
+
+.control:hover {
+  border-color: var(--color-border-strong);
+}
+
+.control:focus {
+  outline: 1px solid var(--color-blue-accent);
+  outline-offset: -1px;
+}
+
+.status-complete {
+  color: var(--color-green-semantic);
+}
+
+.status-running {
+  color: var(--color-blue-accent);
+}
+
+.status-blocked {
+  color: var(--color-red-semantic);
+}
+
+.status-queued {
+  color: var(--color-text-secondary);
+}

@@ -1,0 +1,14 @@
+BackendConfig(
+    backends: {
+        "codex-gpt55": BackendEntry(
+            client_type: CommandCli(
+                command: "scripts/codex-model-cli",
+                args: ["gpt-5.5"],
+            ),
+        ),
+    },
+    routes: [
+        RouteRule(model_prefix: "gpt-5.5", backend: "codex-gpt55"),
+    ],
+    default_backend: "codex-gpt55",
+)

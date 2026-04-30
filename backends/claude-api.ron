@@ -1,0 +1,9 @@
+BackendConfig(
+    backends: {
+        "claude-api": BackendEntry(
+            client_type: ClaudeApi(api_key_env: "ANTHROPIC_API_KEY"),
+        ),
+    },
+    routes: [],
+    default_backend: "claude-api",
+)

@@ -1,0 +1,25 @@
+PipelineConfig(
+    models: ModelAssignments(
+        author: ModelId("claude-opus-4-6"),
+        agent_team: [ModelId("claude-sonnet-4-6")],
+        dialogue: ModelId("claude-opus-4-6"),
+        revision_simple: ModelId("claude-sonnet-4-6"),
+        revision_complex: ModelId("claude-opus-4-6"),
+        readers: [ModelId("claude-sonnet-4-6")],
+        blind_reviewers: [ModelId("claude-sonnet-4-6")],
+    ),
+    loom: LoomConfig(
+        dialogue_candidates: 2,
+        revision_2b_candidates: 2,
+        revision_4b_candidates: 2,
+        revision_9b_candidates: 2,
+        outline_candidates: 2,
+    ),
+    revision: RevisionConfig(
+        coherency_check_interval: 5,
+        max_targeted_loops: 1,
+    ),
+    ending: EndingConfig(
+        disposable_paragraphs: 0,
+    ),
+)

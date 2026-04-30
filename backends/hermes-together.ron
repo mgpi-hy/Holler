@@ -1,0 +1,11 @@
+BackendConfig(
+    backends: {
+        "together": BackendEntry(
+            client_type: TogetherApi(api_key_env: "TOGETHER_API_KEY"),
+        ),
+    },
+    routes: [
+        RouteRule(model_prefix: "hermes", backend: "together"),
+    ],
+    default_backend: "together",
+)

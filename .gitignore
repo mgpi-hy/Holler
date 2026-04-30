@@ -1,0 +1,42 @@
+/target
+.venv/
+.pytest_cache/
+node_modules/
+dist/
+__pycache__/
+*.pyc
+*.egg-info/
+
+# Corpus data (large, generated)
+/corpus/
+/corpus_v2/
+/corpus_export*.json
+/corpus_v2_export.json
+/new_paragraphs.json
+/cats_cradle.txt
+
+# ML outputs (large, regenerable)
+*.npy
+/stylometry_output.json
+/stylometry_v2_output.json
+/new_stylometry.json
+/embedding_output/
+/embedding_v2_output/
+/clustering_output/
+/clustering_v2_output/
+/clustering_v2_output_sweep/
+/pacing_output/
+/beats_output/
+/beat_templates/
+
+# Training artifacts
+/training_data_v2/
+/training_data_v2_opus46_archive/
+/training_data_v3/
+/registers_v2.json
+
+# Story projects (runtime data)
+/stories/
+/test_story/
+/test_corpus/
+/runs/

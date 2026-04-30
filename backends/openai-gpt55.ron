@@ -1,0 +1,14 @@
+BackendConfig(
+    backends: {
+        "openai": BackendEntry(
+            client_type: OpenAiCompatibleApi(
+                base_url: "https://api.openai.com/v1",
+                api_key_env: Some("OPENAI_API_KEY"),
+            ),
+        ),
+    },
+    routes: [
+        RouteRule(model_prefix: "gpt-5.5", backend: "openai"),
+    ],
+    default_backend: "openai",
+)

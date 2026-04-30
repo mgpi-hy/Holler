@@ -1,0 +1,31 @@
+PipelineConfig(
+    models: ModelAssignments(
+        author: ModelId("gpt-5.5"),
+        agent_team: [
+            ModelId("gpt-5.5"),
+        ],
+        dialogue: ModelId("gpt-5.5"),
+        revision_simple: ModelId("gpt-5.5"),
+        revision_complex: ModelId("gpt-5.5"),
+        readers: [
+            ModelId("gpt-5.5"),
+        ],
+        blind_reviewers: [
+            ModelId("gpt-5.5"),
+        ],
+    ),
+    loom: LoomConfig(
+        dialogue_candidates: 2,
+        revision_2b_candidates: 2,
+        revision_4b_candidates: 2,
+        revision_9b_candidates: 2,
+        outline_candidates: 2,
+    ),
+    revision: RevisionConfig(
+        coherency_check_interval: 5,
+        max_targeted_loops: 1,
+    ),
+    ending: EndingConfig(
+        disposable_paragraphs: 0,
+    ),
+)

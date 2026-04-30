@@ -1,0 +1,12 @@
+BackendConfig(
+    backends: {
+        "gemini": BackendEntry(
+            client_type: OpenAiCompatibleApi(
+                base_url: "https://generativelanguage.googleapis.com/v1beta/openai",
+                api_key_env: Some("GEMINI_API_KEY"),
+            ),
+        ),
+    },
+    routes: [],
+    default_backend: "gemini",
+)

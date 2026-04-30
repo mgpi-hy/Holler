@@ -1,0 +1,16 @@
+[workspace]
+members = ["holler-core", "holler-common", "holler-corpus", "holler-synth", "holler-lora", "holler-validate"]
+resolver = "2"
+
+[package]
+name = "holler"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+holler-core = { path = "holler-core" }
+clap = { version = "4", features = ["derive"] }
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+ron = "0.8"
