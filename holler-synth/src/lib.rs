@@ -1,5 +1,9 @@
 pub mod claude;
+pub mod content_mirror;
 pub mod jsonl;
+pub mod manifest;
+pub mod pair_store;
 pub mod pipeline;
 pub mod profiles;
 pub mod progress;
+pub mod prompts;

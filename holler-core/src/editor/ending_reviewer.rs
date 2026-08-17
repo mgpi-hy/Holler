@@ -48,8 +48,7 @@ pub async fn run_ending_review(
         .clamp(3, 20)
         .min(total);
     let tail_start = total - tail_n;
-    let tail_ids: Vec<crate::types::ParagraphId> =
-        paragraph_ids[tail_start..].to_vec();
+    let tail_ids: Vec<crate::types::ParagraphId> = paragraph_ids[tail_start..].to_vec();
 
     let system_prompt = build_ending_reviewer_prompt(tail_start, total);
 
@@ -138,7 +137,9 @@ fn build_ending_reviewer_prompt(tail_start: usize, total: usize) -> String {
            \"strengths\": [\"what the ending does well (if anything)\"],\n\
            \"diagnostics\": \"Which gesture carries the ending? What, if anything, is it in tension with? If the answer is 'nothing,' say so.\"\n\
          }}",
-        tail_start, total - 1, total - tail_start
+        tail_start,
+        total - 1,
+        total - tail_start
     )
 }
 

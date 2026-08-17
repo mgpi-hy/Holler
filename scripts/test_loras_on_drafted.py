@@ -1,7 +1,9 @@
 """Run LoRA register transforms on the 13 drafted paragraphs from story_v2."""
-import re
-import json
+
 import concurrent.futures
+import json
+import os
+import re
 from pathlib import Path
 
 import together
@@ -82,12 +84,14 @@ for ron_file in sorted(PARA_DIR.glob("*.ron")):
     register = SCENE_REGISTERS.get(scene_id, "unknown")
     text = extract_current_text(content)
     if text and len(text) > 50:
-        paragraphs.append({
-            "id": para_id,
-            "scene_id": scene_id,
-            "register": register,
-            "text": text,
-        })
+        paragraphs.append(
+            {
+                "id": para_id,
+                "scene_id": scene_id,
+                "register": register,
+                "text": text,
+            }
+        )
 
 print(f"Found {len(paragraphs)} paragraphs")
 for reg in ["spare", "clausal", "concrete", "fluid"]:
@@ -95,7 +99,7 @@ for reg in ["spare", "clausal", "concrete", "fluid"]:
     if count:
         print(f"  {reg}: {count}")
 
-print(f"\nRunning LoRA transforms (max 4 concurrent)...\n")
+print("\nRunning LoRA transforms (max 4 concurrent)...\n")
 
 results = []
 with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:

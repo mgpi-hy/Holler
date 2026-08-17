@@ -1,14 +1,15 @@
 """Tests for the detection module. No real API calls; all requests are mocked."""
+
 from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
 import pytest
 
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _make_response(status_code: int, json_data: dict) -> MagicMock:
     resp = MagicMock()
@@ -21,6 +22,7 @@ def _make_response(status_code: int, json_data: dict) -> MagicMock:
 # ---------------------------------------------------------------------------
 # PangramDetector
 # ---------------------------------------------------------------------------
+
 
 class TestPangramDetector:
     def test_detect_ai_text(self):
@@ -87,8 +89,10 @@ class TestPangramDetector:
 
         mock_resp = _make_response(200, {"ai_likelihood": 0.3})
 
-        with patch("requests.Session") as mock_session_cls, \
-             patch("time.sleep"):  # don't actually sleep in tests
+        with (
+            patch("requests.Session") as mock_session_cls,
+            patch("time.sleep"),
+        ):  # don't actually sleep in tests
             mock_session = MagicMock()
             mock_session_cls.return_value = mock_session
             mock_session.post.return_value = mock_resp
@@ -108,8 +112,7 @@ class TestPangramDetector:
 
         mock_resp = _make_response(200, {"ai_likelihood": 0.3})
 
-        with patch("requests.Session") as mock_session_cls, \
-             patch("time.sleep"):
+        with patch("requests.Session") as mock_session_cls, patch("time.sleep"):
             mock_session = MagicMock()
             mock_session_cls.return_value = mock_session
             mock_session.post.return_value = mock_resp
@@ -124,6 +127,7 @@ class TestPangramDetector:
 # ---------------------------------------------------------------------------
 # GPTZeroDetector
 # ---------------------------------------------------------------------------
+
 
 class TestGPTZeroDetector:
     def _gptzero_response(self, prob: float, label: str) -> dict:
@@ -211,6 +215,7 @@ class TestGPTZeroDetector:
 # MultiDetector
 # ---------------------------------------------------------------------------
 
+
 class TestMultiDetector:
     def _make_mock_detector(self, name: str, score: float, label: str):
         from holler_ml.detection.detector import DetectionResult
@@ -242,7 +247,7 @@ class TestMultiDetector:
         assert d2.detect.call_count == 2
 
     def test_detect_paragraphs_skips_failed_detector(self):
-        from holler_ml.detection.detector import MultiDetector, DetectionResult
+        from holler_ml.detection.detector import MultiDetector
 
         good = self._make_mock_detector("pangram", 0.2, "human")
         bad = MagicMock()
@@ -254,6 +259,16 @@ class TestMultiDetector:
         # Only the good detector's result should be present
         assert len(results[0]["detections"]) == 1
         assert results[0]["detections"][0]["detector"] == "pangram"
+
+    def test_all_detector_failures_abort_instead_of_reporting_success(self):
+        from holler_ml.detection.detector import MultiDetector
+
+        failed = MagicMock()
+        failed.detect.side_effect = RuntimeError("service down")
+        multi = MultiDetector([failed])
+
+        with pytest.raises(RuntimeError, match="all configured detectors failed"):
+            multi.detect_paragraphs([{"id": "p1", "text": "Some text."}])
 
     def test_detect_paragraphs_output_schema(self):
         from holler_ml.detection.detector import MultiDetector
@@ -272,6 +287,7 @@ class TestMultiDetector:
 # ---------------------------------------------------------------------------
 # aggregate_scores
 # ---------------------------------------------------------------------------
+
 
 class TestAggregateScores:
     def _make_results(self) -> list[dict]:

@@ -17,10 +17,8 @@ pub fn render_report(
         return "# Editor Report\n\nNo issues flagged.\n".to_string();
     }
 
-    let structural: Vec<&AggregatedIssue> =
-        issues.iter().filter(|i| i.is_structural).collect();
-    let prose: Vec<&AggregatedIssue> =
-        issues.iter().filter(|i| !i.is_structural).collect();
+    let structural: Vec<&AggregatedIssue> = issues.iter().filter(|i| i.is_structural).collect();
+    let prose: Vec<&AggregatedIssue> = issues.iter().filter(|i| !i.is_structural).collect();
 
     let mut out = String::new();
     out.push_str("# Editor Report\n\n");
@@ -79,25 +77,19 @@ fn render_issue(
         issue.agreement_count,
         if issue.agreement_count == 1 { "" } else { "s" }
     ));
-    out.push_str(&format!(
-        "- **Detail:** {}\n\n",
-        issue.description
-    ));
+    out.push_str(&format!("- **Detail:** {}\n\n", issue.description));
 }
 
-fn format_paragraph_refs(
-    pids: &[ParagraphId],
-    paragraph_index: Option<&[ParagraphId]>,
-) -> String {
+fn format_paragraph_refs(pids: &[ParagraphId], paragraph_index: Option<&[ParagraphId]>) -> String {
     let max_shown = 8;
     let shown: Vec<String> = pids
         .iter()
         .take(max_shown)
         .map(|pid| {
-            if let Some(idx_list) = paragraph_index {
-                if let Some(i) = idx_list.iter().position(|p| p.0 == pid.0) {
-                    return format!("P{}", i);
-                }
+            if let Some(idx_list) = paragraph_index
+                && let Some(i) = idx_list.iter().position(|p| p.0 == pid.0)
+            {
+                return format!("P{}", i);
             }
             short_id(&pid.0)
         })

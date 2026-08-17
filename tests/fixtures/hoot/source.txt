@@ -1,0 +1,1 @@
+Public-domain fixture input for the local HOOT orchestration tests.

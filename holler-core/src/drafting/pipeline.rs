@@ -1,3 +1,4 @@
+use std::path::Path;
 use std::sync::Arc;
 
 use tracing::{info, warn};
@@ -10,7 +11,24 @@ use crate::types::{ChunkState, FactValue, SceneId, StoryFacts, StoryMap};
 use super::context::{assemble_paragraph_context, assemble_scene_context};
 use super::dialogue::DialogueDrafter;
 use super::scene_drafter::SceneDrafter;
-use super::types::{DialogueSegment, DraftedParagraph, DraftingConfig};
+use super::types::{DialogueSegment, DraftedParagraph, DraftingConfig, ScenePlan};
+
+pub(crate) fn load_scene_plan(path: &Path) -> Result<Option<ScenePlan>, HollerError> {
+    if !path.exists() {
+        return Ok(None);
+    }
+    let raw = std::fs::read_to_string(path)?;
+    Ok(Some(ron::from_str(&raw)?))
+}
+
+pub(crate) async fn save_scene_plan(path: &Path, plan: &ScenePlan) -> Result<(), HollerError> {
+    let pretty = ron::ser::PrettyConfig::default()
+        .struct_names(true)
+        .enumerate_arrays(true);
+    let serialized = ron::ser::to_string_pretty(plan, pretty)?;
+    crate::ledger::atomic_write(path, &serialized).await?;
+    Ok(())
+}
 
 /// The top-level entry point for Stage 3 (Drafting).
 /// Iterates over scenes in order, plans each one, drafts paragraphs,
@@ -36,6 +54,14 @@ impl DraftingPipeline {
     /// Execute the full drafting stage. Call this from the Orchestrator
     /// when `stage == PipelineStage::Drafting`.
     pub async fn execute(&self, orchestrator: &mut Orchestrator) -> Result<(), HollerError> {
+        let reconciled = orchestrator.reconcile_chunks_from_ledger().await?;
+        if reconciled > 0 {
+            warn!(
+                reconciled,
+                "restored interrupted paragraphs to pipeline state"
+            );
+        }
+
         let story_map = orchestrator
             .ledger()
             .load_story_map()
@@ -96,10 +122,9 @@ impl DraftingPipeline {
                 )
                 .await?;
 
-            // Register all newly drafted paragraphs and track word count
+            // Paragraph state is checkpointed immediately after each ledger
+            // write inside draft_scene; only aggregate the word count here.
             for dp in &drafted {
-                orchestrator.register_chunk(dp.record.id.clone(), ChunkState::Drafted);
-                orchestrator.record_success(&dp.record.id);
                 if let Some(text) = dp.record.current_text() {
                     cumulative_words += text.split_whitespace().count();
                 }
@@ -142,8 +167,33 @@ impl DraftingPipeline {
         )
         .await?;
 
-        // Plan the scene
-        let mut scene_plan = self.scene_drafter.plan_scene(&scene_ctx).await?;
+        // Persist the generated scene plan before drafting any paragraph. Resume
+        // must use the same instructions rather than offsetting into a new plan.
+        let plan_path = orchestrator
+            .project_dir()
+            .join("drafting_plans")
+            .join(format!("scene_{scene_index:04}.ron"));
+        let scene_plan = match load_scene_plan(&plan_path)? {
+            Some(plan) => {
+                if plan.scene_id != *scene_id {
+                    return Err(HollerError::Pipeline(format!(
+                        "saved drafting plan {} belongs to scene {}, expected {}",
+                        plan_path.display(),
+                        plan.scene_id,
+                        scene_id
+                    )));
+                }
+                plan
+            }
+            None => {
+                let mut plan = self.scene_drafter.plan_scene(&scene_ctx).await?;
+                plan.dialogue_segments = self
+                    .dialogue_drafter
+                    .identify_dialogue_segments(&plan, &scene_ctx);
+                save_scene_plan(&plan_path, &plan).await?;
+                plan
+            }
+        };
         let total_planned = scene_plan.paragraph_plans.len();
 
         // If already fully drafted, skip
@@ -151,12 +201,6 @@ impl DraftingPipeline {
             info!(scene = %scene_id, "scene already drafted, skipping");
             return Ok(Vec::new());
         }
-
-        // Identify dialogue segments
-        let dialogue_segments = self
-            .dialogue_drafter
-            .identify_dialogue_segments(&scene_plan, &scene_ctx);
-        scene_plan.dialogue_segments = dialogue_segments;
 
         // Load established story facts so each paragraph prompt can reference them.
         // Updated and saved after each drafted paragraph so subsequent paragraphs
@@ -189,6 +233,9 @@ impl DraftingPipeline {
                         for dp in dialogue_paragraphs {
                             // Save to Ledger
                             orchestrator.ledger().save_paragraph(&dp.record).await?;
+                            orchestrator.register_chunk(dp.record.id.clone(), ChunkState::Drafted);
+                            orchestrator.record_success(&dp.record.id);
+                            orchestrator.save_state().await?;
                             let text = dp.record.current_text().unwrap_or("").to_string();
                             for (k, v) in extract_facts_from_prose(&text) {
                                 if let Err(prior) = story_facts.record(&k, v.clone()) {
@@ -265,6 +312,7 @@ impl DraftingPipeline {
     }
 
     /// Draft a single narrative paragraph with error recovery.
+    #[allow(clippy::too_many_arguments)]
     async fn draft_single_narrative(
         &self,
         plan: &super::types::ParagraphPlan,
@@ -277,8 +325,10 @@ impl DraftingPipeline {
     ) -> Result<(), HollerError> {
         let para_ctx = assemble_paragraph_context(plan, drafted_texts, total_planned, story_facts);
 
-        // Stable ID across retries so the Orchestrator's failure counter accumulates
-        let retry_id = crate::types::ParagraphId::new();
+        // Stable ID across retries and process restarts so the recovery counter
+        // survives an interrupted invocation before a paragraph record exists.
+        let retry_id =
+            crate::types::ParagraphId(format!("draft-retry:{}:{}", scene_ctx.scene.id, plan.index));
 
         loop {
             match self
@@ -309,15 +359,17 @@ impl DraftingPipeline {
                         }
                     }
                     orchestrator.ledger().save_paragraph(&dp.record).await?;
+                    orchestrator.register_chunk(dp.record.id.clone(), ChunkState::Drafted);
+                    orchestrator.record_success(&retry_id);
+                    orchestrator.record_success(&dp.record.id);
+                    orchestrator.save_state().await?;
                     results.push(dp);
                     return Ok(());
                 }
                 Err(e) => {
-                    let skipped = orchestrator.record_failure(
-                        &retry_id,
-                        &e.to_string(),
-                        self.config.max_retries,
-                    );
+                    let skipped = orchestrator
+                        .record_failure_and_save(&retry_id, &e.to_string(), self.config.max_retries)
+                        .await?;
 
                     if skipped {
                         warn!(
@@ -357,14 +409,11 @@ pub fn extract_facts_from_prose(text: &str) -> Vec<(String, FactValue)> {
     static TIMER_RE: OnceLock<Regex> = OnceLock::new();
     static ISOTOPE_RE: OnceLock<Regex> = OnceLock::new();
 
-    let timer_re = TIMER_RE.get_or_init(|| {
-        Regex::new(r"\b(\d{1,3}:\d{2}(?::\d{2})?)\b").unwrap()
-    });
+    let timer_re = TIMER_RE.get_or_init(|| Regex::new(r"\b(\d{1,3}:\d{2}(?::\d{2})?)\b").unwrap());
     // Match optional ASCII minus '-' OR Unicode minus '−' (U+2212), digits with
     // a decimal, and one of ppm / per mil / ‰.
-    let isotope_re = ISOTOPE_RE.get_or_init(|| {
-        Regex::new(r"([-\u{2212}]?\d+\.\d+)\s*(ppm|per mil|\u{2030})").unwrap()
-    });
+    let isotope_re = ISOTOPE_RE
+        .get_or_init(|| Regex::new(r"([-\u{2212}]?\d+\.\d+)\s*(ppm|per mil|\u{2030})").unwrap());
 
     let mut out = Vec::new();
 
@@ -382,17 +431,26 @@ pub fn extract_facts_from_prose(text: &str) -> Vec<(String, FactValue)> {
     // All isotope readings get an indexed key (won't contradict across paragraphs
     // because each invocation re-extracts; record() catches actual contradictions).
     for (i, cap) in isotope_re.captures_iter(text).enumerate() {
-        let value = cap.get(1).map(|m| m.as_str().to_string()).unwrap_or_default();
-        let units = cap.get(2).map(|m| m.as_str().to_string()).unwrap_or_default();
-        if value.is_empty() || units.is_empty() { continue; }
+        let value = cap
+            .get(1)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
+        let units = cap
+            .get(2)
+            .map(|m| m.as_str().to_string())
+            .unwrap_or_default();
+        if value.is_empty() || units.is_empty() {
+            continue;
+        }
         let key = format!("isotope_{}_{}", units.replace(' ', "_"), i);
-        out.push((
-            key,
-            FactValue::Number { value, units },
-        ));
+        out.push((key, FactValue::Number { value, units }));
     }
 
     out
+}
+
+fn find_segment_starting_at(segments: &[DialogueSegment], index: usize) -> Option<DialogueSegment> {
+    segments.iter().find(|s| s.start_index == index).cloned()
 }
 
 #[cfg(test)]
@@ -403,14 +461,18 @@ mod fact_extractor_tests {
     fn extracts_latest_timer() {
         let text = "Her badge ticked from 42:01 to 42:00. The lamp warmed.";
         let facts = extract_facts_from_prose(text);
-        assert!(facts.iter().any(|(k, v)| k == "latest_timer" && matches!(v, FactValue::Number { value, .. } if value == "42:00")));
+        assert!(facts.iter().any(|(k, v)| k == "latest_timer"
+            && matches!(v, FactValue::Number { value, .. } if value == "42:00")));
     }
 
     #[test]
     fn extracts_ppm_with_unicode_minus() {
         let text = "The reading was \u{2212}38.4 ppm against the reference of \u{2212}38.5 ppm.";
         let facts = extract_facts_from_prose(text);
-        let count = facts.iter().filter(|(k, _)| k.starts_with("isotope_ppm")).count();
+        let count = facts
+            .iter()
+            .filter(|(k, _)| k.starts_with("isotope_ppm"))
+            .count();
         assert!(count >= 2, "expected at least 2 ppm hits, got {}", count);
     }
 
@@ -426,8 +488,4 @@ mod fact_extractor_tests {
         assert!(extract_facts_from_prose("").is_empty());
         assert!(extract_facts_from_prose("Some prose with no patterns at all.").is_empty());
     }
-}
-
-fn find_segment_starting_at(segments: &[DialogueSegment], index: usize) -> Option<DialogueSegment> {
-    segments.iter().find(|s| s.start_index == index).cloned()
 }

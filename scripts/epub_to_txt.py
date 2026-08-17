@@ -9,57 +9,58 @@ Strips front/back matter, copyright pages, ToC, and HTML formatting.
 Produces double-newline-separated paragraphs suitable for holler-corpus ingest.
 """
 
-import sys
 import re
+import sys
 import warnings
 from pathlib import Path
-from ebooklib import epub
+
 from bs4 import BeautifulSoup, XMLParsedAsHTMLWarning
+from ebooklib import epub
 
 warnings.filterwarnings("ignore", category=XMLParsedAsHTMLWarning)
 warnings.filterwarnings("ignore", category=UserWarning, module="ebooklib")
 
 # Filename patterns for non-content epub sections
 SKIP_FILENAME_PATTERNS = [
-    re.compile(r'(?i)(nav|toc|contents)'),
-    re.compile(r'(?i)(cop|copyright)'),
-    re.compile(r'(?i)(ded|dedication)'),
-    re.compile(r'(?i)(ack|acknowledgment)'),
-    re.compile(r'(?i)(cre|credits?)'),
-    re.compile(r'(?i)(ata|about.the.author)'),
-    re.compile(r'(?i)(cvi|cover)'),
-    re.compile(r'(?i)(adc|ad[_\-]card)'),
-    re.compile(r'(?i)(tp|title.?page)'),
-    re.compile(r'(?i)next.?reads'),
-    re.compile(r'(?i)also.?by'),
-    re.compile(r'(?i)praise'),
-    re.compile(r'(?i)index'),
-    re.compile(r'(?i)bibliography'),
-    re.compile(r'(?i)endnotes?$'),
-    re.compile(r'(?i)footnotes?$'),
+    re.compile(r"(?i)(nav|toc|contents)"),
+    re.compile(r"(?i)(cop|copyright)"),
+    re.compile(r"(?i)(ded|dedication)"),
+    re.compile(r"(?i)(ack|acknowledgment)"),
+    re.compile(r"(?i)(cre|credits?)"),
+    re.compile(r"(?i)(ata|about.the.author)"),
+    re.compile(r"(?i)(cvi|cover)"),
+    re.compile(r"(?i)(adc|ad[_\-]card)"),
+    re.compile(r"(?i)(tp|title.?page)"),
+    re.compile(r"(?i)next.?reads"),
+    re.compile(r"(?i)also.?by"),
+    re.compile(r"(?i)praise"),
+    re.compile(r"(?i)index"),
+    re.compile(r"(?i)bibliography"),
+    re.compile(r"(?i)endnotes?$"),
+    re.compile(r"(?i)footnotes?$"),
 ]
 
 # Content patterns that indicate boilerplate text
 BOILERPLATE_PATTERNS = [
-    re.compile(r'(?i)all\s+rights\s+reserved'),
-    re.compile(r'(?i)ISBN[\s:\-]*[\dX\-]+'),
-    re.compile(r'(?i)library\s+of\s+congress'),
-    re.compile(r'(?i)published\s+(in|by)\s+'),
-    re.compile(r'(?i)copyright\s+[©\u00a9\(]'),
-    re.compile(r'(?i)cataloging[\-\s]in[\-\s]publication'),
-    re.compile(r'(?i)first\s+(edition|printing|published)'),
-    re.compile(r'(?i)cover\s+(design|art|illustration)\s+by'),
-    re.compile(r'(?i)ebook\s+(edition|version|produced)'),
-    re.compile(r'(?i)project\s+gutenberg'),
-    re.compile(r'(?i)sign\s+up\s+(now|for|today)'),
-    re.compile(r'(?i)next\s+on\s+your\s+reading\s+list'),
-    re.compile(r'(?i)discover\s+your\s+next\s+great\s+read'),
+    re.compile(r"(?i)all\s+rights\s+reserved"),
+    re.compile(r"(?i)ISBN[\s:\-]*[\dX\-]+"),
+    re.compile(r"(?i)library\s+of\s+congress"),
+    re.compile(r"(?i)published\s+(in|by)\s+"),
+    re.compile(r"(?i)copyright\s+[©\u00a9\(]"),
+    re.compile(r"(?i)cataloging[\-\s]in[\-\s]publication"),
+    re.compile(r"(?i)first\s+(edition|printing|published)"),
+    re.compile(r"(?i)cover\s+(design|art|illustration)\s+by"),
+    re.compile(r"(?i)ebook\s+(edition|version|produced)"),
+    re.compile(r"(?i)project\s+gutenberg"),
+    re.compile(r"(?i)sign\s+up\s+(now|for|today)"),
+    re.compile(r"(?i)next\s+on\s+your\s+reading\s+list"),
+    re.compile(r"(?i)discover\s+your\s+next\s+great\s+read"),
 ]
 
 
 def is_skip_filename(name: str) -> bool:
     """Check if an epub item filename indicates non-content."""
-    basename = name.rsplit('/', 1)[-1] if '/' in name else name
+    basename = name.rsplit("/", 1)[-1] if "/" in name else name
     return any(p.search(basename) for p in SKIP_FILENAME_PATTERNS)
 
 
@@ -75,36 +76,35 @@ def html_to_text(html_content: str) -> str:
     Uses get_text() on the body to avoid double-counting from nested elements.
     Then splits on natural paragraph boundaries.
     """
-    soup = BeautifulSoup(html_content, 'lxml')
+    soup = BeautifulSoup(html_content, "lxml")
 
     # Remove non-content elements
-    for tag in soup.find_all(['script', 'style', 'nav', 'header', 'footer', 'aside']):
+    for tag in soup.find_all(["script", "style", "nav", "header", "footer", "aside"]):
         tag.decompose()
 
     # Get the body (or whole document if no body)
-    body = soup.find('body') or soup
+    body = soup.find("body") or soup
 
     # Insert paragraph markers before block elements so we can split later
-    for tag in body.find_all(['p', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6',
-                               'blockquote', 'li', 'div']):
-        tag.insert_before('\n\n')
+    for tag in body.find_all(["p", "h1", "h2", "h3", "h4", "h5", "h6", "blockquote", "li", "div"]):
+        tag.insert_before("\n\n")
 
     # Extract all text at once (avoids nested double-counting)
-    raw_text = body.get_text(separator=' ')
+    raw_text = body.get_text(separator=" ")
 
     # Split into paragraphs on double newlines
     paragraphs = []
-    for chunk in re.split(r'\n\s*\n', raw_text):
-        chunk = re.sub(r'\s+', ' ', chunk).strip()
+    for chunk in re.split(r"\n\s*\n", raw_text):
+        chunk = re.sub(r"\s+", " ", chunk).strip()
         if chunk and len(chunk) > 1:  # skip empty/single-char fragments
             paragraphs.append(chunk)
 
-    return '\n\n'.join(paragraphs)
+    return "\n\n".join(paragraphs)
 
 
 def convert_epub(epub_path: Path) -> str:
     """Convert an epub file to clean plain text."""
-    book = epub.read_epub(str(epub_path), options={'ignore_ncx': True})
+    book = epub.read_epub(str(epub_path), options={"ignore_ncx": True})
 
     # Get items in spine order (reading order) if available
     spine_ids = []
@@ -137,8 +137,6 @@ def convert_epub(epub_path: Path) -> str:
         items = all_items
 
     all_text = []
-    content_started = False
-
     for item in items:
         name = item.get_name()
 
@@ -146,7 +144,7 @@ def convert_epub(epub_path: Path) -> str:
         if is_skip_filename(name):
             continue
 
-        html = item.get_content().decode('utf-8', errors='replace')
+        html = item.get_content().decode("utf-8", errors="replace")
         text = html_to_text(html)
 
         if not text.strip():
@@ -162,27 +160,26 @@ def convert_epub(epub_path: Path) -> str:
         if is_boilerplate(text):
             continue
 
-        content_started = True
         all_text.append(text)
 
-    full_text = '\n\n'.join(all_text)
+    full_text = "\n\n".join(all_text)
 
     # Clean up common epub artifacts
-    full_text = re.sub(r'\u00ad', '', full_text)     # soft hyphens
-    full_text = re.sub(r'\u200b', '', full_text)      # zero-width spaces
-    full_text = re.sub(r'\ufeff', '', full_text)       # BOM
-    full_text = re.sub(r'\r\n', '\n', full_text)       # CRLF
-    full_text = re.sub(r'\n{3,}', '\n\n', full_text)   # collapse excess newlines
+    full_text = re.sub(r"\u00ad", "", full_text)  # soft hyphens
+    full_text = re.sub(r"\u200b", "", full_text)  # zero-width spaces
+    full_text = re.sub(r"\ufeff", "", full_text)  # BOM
+    full_text = re.sub(r"\r\n", "\n", full_text)  # CRLF
+    full_text = re.sub(r"\n{3,}", "\n\n", full_text)  # collapse excess newlines
 
     # Strip any trailing boilerplate paragraphs
-    paragraphs = full_text.split('\n\n')
+    paragraphs = full_text.split("\n\n")
     while paragraphs and is_boilerplate(paragraphs[-1], threshold=1):
         paragraphs.pop()
     # Also strip leading boilerplate that slipped through
     while paragraphs and is_boilerplate(paragraphs[0], threshold=1):
         paragraphs.pop(0)
 
-    return '\n\n'.join(paragraphs)
+    return "\n\n".join(paragraphs)
 
 
 def process_single(epub_path: Path, output_path: Path):
@@ -191,7 +188,7 @@ def process_single(epub_path: Path, output_path: Path):
     text = convert_epub(epub_path)
     word_count = len(text.split())
     output_path.parent.mkdir(parents=True, exist_ok=True)
-    output_path.write_text(text, encoding='utf-8')
+    output_path.write_text(text, encoding="utf-8")
     print(f"  [done] {word_count:,} words -> {output_path.name}")
     return word_count
 
@@ -199,7 +196,7 @@ def process_single(epub_path: Path, output_path: Path):
 def process_directory(input_dir: Path, output_dir: Path):
     """Convert all epubs in a directory tree to txt files."""
     output_dir.mkdir(parents=True, exist_ok=True)
-    epubs = sorted(input_dir.rglob('*.epub'))
+    epubs = sorted(input_dir.rglob("*.epub"))
 
     if not epubs:
         print(f"No .epub files found in {input_dir}")
@@ -210,7 +207,7 @@ def process_directory(input_dir: Path, output_dir: Path):
 
     for epub_path in epubs:
         rel = epub_path.relative_to(input_dir)
-        out_path = output_dir / rel.with_suffix('.txt')
+        out_path = output_dir / rel.with_suffix(".txt")
         out_path.parent.mkdir(parents=True, exist_ok=True)
 
         try:
@@ -222,7 +219,7 @@ def process_directory(input_dir: Path, output_dir: Path):
     print(f"\nTotal: {total_words:,} words across {len(epubs)} files")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     if len(sys.argv) != 3:
         print(__doc__)
         sys.exit(1)
@@ -232,7 +229,7 @@ if __name__ == '__main__':
 
     if src.is_dir():
         process_directory(src, dst)
-    elif src.suffix == '.epub':
+    elif src.suffix == ".epub":
         dst.parent.mkdir(parents=True, exist_ok=True)
         process_single(src, dst)
     else:

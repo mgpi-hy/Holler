@@ -12,10 +12,10 @@ Usage:
     python acquire_corpus.py --convert-only     # just convert existing epubs
 """
 
+import argparse
 import re
 import sys
 import time
-import argparse
 from pathlib import Path
 from urllib.parse import quote
 
@@ -42,56 +42,210 @@ REQUEST_DELAY = 3.0
 
 BOOKS = [
     # Le Guin
-    {"author": "Ursula K. Le Guin", "title": "The Left Hand of Darkness", "priority": 1, "slug": "le_guin_left_hand"},
-    {"author": "Ursula K. Le Guin", "title": "The Dispossessed", "priority": 1, "slug": "le_guin_dispossessed",
-     "search_override": "Le Guin Dispossessed ambiguous utopia"},
-    {"author": "Ursula K. Le Guin", "title": "A Wizard of Earthsea", "priority": 2, "slug": "le_guin_wizard_earthsea"},
-    {"author": "Ursula K. Le Guin", "title": "The Tombs of Atuan", "priority": 2, "slug": "le_guin_tombs_atuan"},
-    {"author": "Ursula K. Le Guin", "title": "The Lathe of Heaven", "priority": 2, "slug": "le_guin_lathe_heaven"},
-    {"author": "Ursula K. Le Guin", "title": "The Word for World Is Forest", "priority": 1, "slug": "le_guin_word_for_world"},
-    {"author": "Ursula K. Le Guin", "title": "The Birthday of the World", "priority": 2, "slug": "le_guin_birthday_world"},
-    {"author": "Ursula K. Le Guin", "title": "The Wind's Twelve Quarters", "priority": 2, "slug": "le_guin_winds_twelve"},
-
+    {
+        "author": "Ursula K. Le Guin",
+        "title": "The Left Hand of Darkness",
+        "priority": 1,
+        "slug": "le_guin_left_hand",
+    },
+    {
+        "author": "Ursula K. Le Guin",
+        "title": "The Dispossessed",
+        "priority": 1,
+        "slug": "le_guin_dispossessed",
+        "search_override": "Le Guin Dispossessed ambiguous utopia",
+    },
+    {
+        "author": "Ursula K. Le Guin",
+        "title": "A Wizard of Earthsea",
+        "priority": 2,
+        "slug": "le_guin_wizard_earthsea",
+    },
+    {
+        "author": "Ursula K. Le Guin",
+        "title": "The Tombs of Atuan",
+        "priority": 2,
+        "slug": "le_guin_tombs_atuan",
+    },
+    {
+        "author": "Ursula K. Le Guin",
+        "title": "The Lathe of Heaven",
+        "priority": 2,
+        "slug": "le_guin_lathe_heaven",
+    },
+    {
+        "author": "Ursula K. Le Guin",
+        "title": "The Word for World Is Forest",
+        "priority": 1,
+        "slug": "le_guin_word_for_world",
+    },
+    {
+        "author": "Ursula K. Le Guin",
+        "title": "The Birthday of the World",
+        "priority": 2,
+        "slug": "le_guin_birthday_world",
+    },
+    {
+        "author": "Ursula K. Le Guin",
+        "title": "The Wind's Twelve Quarters",
+        "priority": 2,
+        "slug": "le_guin_winds_twelve",
+    },
     # Chiang
-    {"author": "Ted Chiang", "title": "Stories of Your Life and Others", "priority": 1, "slug": "chiang_stories_life"},
-    {"author": "Ted Chiang", "title": "Exhalation Stories", "priority": 1, "slug": "chiang_exhalation"},
-
+    {
+        "author": "Ted Chiang",
+        "title": "Stories of Your Life and Others",
+        "priority": 1,
+        "slug": "chiang_stories_life",
+    },
+    {
+        "author": "Ted Chiang",
+        "title": "Exhalation Stories",
+        "priority": 1,
+        "slug": "chiang_exhalation",
+    },
     # Wolfe
-    {"author": "Gene Wolfe", "title": "The Shadow of the Torturer", "priority": 1, "slug": "wolfe_shadow_torturer"},
-    {"author": "Gene Wolfe", "title": "The Claw of the Conciliator", "priority": 1, "slug": "wolfe_claw_conciliator"},
-    {"author": "Gene Wolfe", "title": "The Sword of the Lictor", "priority": 1, "slug": "wolfe_sword_lictor"},
-    {"author": "Gene Wolfe", "title": "The Citadel of the Autarch", "priority": 1, "slug": "wolfe_citadel_autarch"},
-    {"author": "Gene Wolfe", "title": "The Fifth Head of Cerberus", "priority": 1, "slug": "wolfe_fifth_head"},
-    {"author": "Gene Wolfe", "title": "The Island of Doctor Death and Other Stories", "priority": 2, "slug": "wolfe_island_doctor_death"},
-
+    {
+        "author": "Gene Wolfe",
+        "title": "The Shadow of the Torturer",
+        "priority": 1,
+        "slug": "wolfe_shadow_torturer",
+    },
+    {
+        "author": "Gene Wolfe",
+        "title": "The Claw of the Conciliator",
+        "priority": 1,
+        "slug": "wolfe_claw_conciliator",
+    },
+    {
+        "author": "Gene Wolfe",
+        "title": "The Sword of the Lictor",
+        "priority": 1,
+        "slug": "wolfe_sword_lictor",
+    },
+    {
+        "author": "Gene Wolfe",
+        "title": "The Citadel of the Autarch",
+        "priority": 1,
+        "slug": "wolfe_citadel_autarch",
+    },
+    {
+        "author": "Gene Wolfe",
+        "title": "The Fifth Head of Cerberus",
+        "priority": 1,
+        "slug": "wolfe_fifth_head",
+    },
+    {
+        "author": "Gene Wolfe",
+        "title": "The Island of Doctor Death and Other Stories",
+        "priority": 2,
+        "slug": "wolfe_island_doctor_death",
+    },
     # Jackson
-    {"author": "Shirley Jackson", "title": "The Haunting of Hill House", "priority": 1, "slug": "jackson_hill_house"},
-    {"author": "Shirley Jackson", "title": "We Have Always Lived in the Castle", "priority": 1, "slug": "jackson_castle"},
-    {"author": "Shirley Jackson", "title": "The Lottery and Other Stories", "priority": 1, "slug": "jackson_lottery",
-     "search_override": "Shirley Jackson Lottery stories"},
+    {
+        "author": "Shirley Jackson",
+        "title": "The Haunting of Hill House",
+        "priority": 1,
+        "slug": "jackson_hill_house",
+    },
+    {
+        "author": "Shirley Jackson",
+        "title": "We Have Always Lived in the Castle",
+        "priority": 1,
+        "slug": "jackson_castle",
+    },
+    {
+        "author": "Shirley Jackson",
+        "title": "The Lottery and Other Stories",
+        "priority": 1,
+        "slug": "jackson_lottery",
+        "search_override": "Shirley Jackson Lottery stories",
+    },
     {"author": "Shirley Jackson", "title": "The Sundial", "priority": 2, "slug": "jackson_sundial"},
-
     # Butler
-    {"author": "Octavia Butler", "title": "Kindred", "priority": 1, "slug": "butler_kindred",
-     "search_override": "Octavia Butler Kindred"},
-    {"author": "Octavia Butler", "title": "Parable of the Sower", "priority": 1, "slug": "butler_sower",
-     "search_override": "Octavia Butler Parable Sower"},
-    {"author": "Octavia Butler", "title": "Parable of the Talents", "priority": 2, "slug": "butler_talents"},
-    {"author": "Octavia Butler", "title": "Dawn", "priority": 1, "slug": "butler_dawn",
-     "search_override": "Octavia Butler Dawn Xenogenesis"},
-    {"author": "Octavia Butler", "title": "Adulthood Rites", "priority": 2, "slug": "butler_adulthood_rites"},
-    {"author": "Octavia Butler", "title": "Bloodchild and Other Stories", "priority": 1, "slug": "butler_bloodchild"},
-
+    {
+        "author": "Octavia Butler",
+        "title": "Kindred",
+        "priority": 1,
+        "slug": "butler_kindred",
+        "search_override": "Octavia Butler Kindred",
+    },
+    {
+        "author": "Octavia Butler",
+        "title": "Parable of the Sower",
+        "priority": 1,
+        "slug": "butler_sower",
+        "search_override": "Octavia Butler Parable Sower",
+    },
+    {
+        "author": "Octavia Butler",
+        "title": "Parable of the Talents",
+        "priority": 2,
+        "slug": "butler_talents",
+    },
+    {
+        "author": "Octavia Butler",
+        "title": "Dawn",
+        "priority": 1,
+        "slug": "butler_dawn",
+        "search_override": "Octavia Butler Dawn Xenogenesis",
+    },
+    {
+        "author": "Octavia Butler",
+        "title": "Adulthood Rites",
+        "priority": 2,
+        "slug": "butler_adulthood_rites",
+    },
+    {
+        "author": "Octavia Butler",
+        "title": "Bloodchild and Other Stories",
+        "priority": 1,
+        "slug": "butler_bloodchild",
+    },
     # O'Connor
-    {"author": "Flannery O'Connor", "title": "A Good Man Is Hard to Find and Other Stories", "priority": 1, "slug": "oconnor_good_man"},
-    {"author": "Flannery O'Connor", "title": "Everything That Rises Must Converge", "priority": 1, "slug": "oconnor_everything_rises"},
-    {"author": "Flannery O'Connor", "title": "Wise Blood", "priority": 1, "slug": "oconnor_wise_blood"},
-    {"author": "Flannery O'Connor", "title": "The Violent Bear It Away", "priority": 2, "slug": "oconnor_violent_bear"},
-
+    {
+        "author": "Flannery O'Connor",
+        "title": "A Good Man Is Hard to Find and Other Stories",
+        "priority": 1,
+        "slug": "oconnor_good_man",
+    },
+    {
+        "author": "Flannery O'Connor",
+        "title": "Everything That Rises Must Converge",
+        "priority": 1,
+        "slug": "oconnor_everything_rises",
+    },
+    {
+        "author": "Flannery O'Connor",
+        "title": "Wise Blood",
+        "priority": 1,
+        "slug": "oconnor_wise_blood",
+    },
+    {
+        "author": "Flannery O'Connor",
+        "title": "The Violent Bear It Away",
+        "priority": 2,
+        "slug": "oconnor_violent_bear",
+    },
     # Tiptree
-    {"author": "James Tiptree Jr", "title": "Her Smoke Rose Up Forever", "priority": 1, "slug": "tiptree_smoke_rose"},
-    {"author": "James Tiptree Jr", "title": "Warm Worlds and Otherwise", "priority": 2, "slug": "tiptree_warm_worlds"},
-    {"author": "James Tiptree Jr", "title": "Star Songs of an Old Primate", "priority": 2, "slug": "tiptree_star_songs"},
+    {
+        "author": "James Tiptree Jr",
+        "title": "Her Smoke Rose Up Forever",
+        "priority": 1,
+        "slug": "tiptree_smoke_rose",
+    },
+    {
+        "author": "James Tiptree Jr",
+        "title": "Warm Worlds and Otherwise",
+        "priority": 2,
+        "slug": "tiptree_warm_worlds",
+    },
+    {
+        "author": "James Tiptree Jr",
+        "title": "Star Songs of an Old Primate",
+        "priority": 2,
+        "slug": "tiptree_star_songs",
+    },
 ]
 
 
@@ -105,28 +259,30 @@ def search_annas(query: str, session: requests.Session) -> list[dict]:
             print(f"  [warn] Anna's search returned {resp.status_code}")
             return []
 
-        soup = BeautifulSoup(resp.text, 'lxml')
+        soup = BeautifulSoup(resp.text, "lxml")
         results = []
         seen_md5 = set()
 
-        for a in soup.find_all('a', href=True):
-            href = a.get('href', '')
-            match = re.search(r'/md5/([a-fA-F0-9]{32})', href)
+        for a in soup.find_all("a", href=True):
+            href = a.get("href", "")
+            match = re.search(r"/md5/([a-fA-F0-9]{32})", href)
             if not match:
                 continue
 
             md5 = match.group(1)
-            text = a.get_text(separator=' ', strip=True)
+            text = a.get_text(separator=" ", strip=True)
             if not text or len(text) < 3:
                 continue
             if md5 in seen_md5:
                 continue
             seen_md5.add(md5)
 
-            results.append({
-                'md5': md5,
-                'title': text[:150],
-            })
+            results.append(
+                {
+                    "md5": md5,
+                    "title": text[:150],
+                }
+            )
 
         return results
 
@@ -144,12 +300,12 @@ def download_via_libgen(md5: str, dest: Path, session: requests.Session) -> bool
         if resp.status_code != 200:
             return False
 
-        soup = BeautifulSoup(resp.text, 'lxml')
+        soup = BeautifulSoup(resp.text, "lxml")
         get_url = None
-        for a in soup.find_all('a', href=True):
-            href = a.get('href', '')
-            if 'get.php' in href and 'md5=' in href and 'key=' in href:
-                get_url = href if href.startswith('http') else f"{LIBGEN_BASE}/{href}"
+        for a in soup.find_all("a", href=True):
+            href = a.get("href", "")
+            if "get.php" in href and "md5=" in href and "key=" in href:
+                get_url = href if href.startswith("http") else f"{LIBGEN_BASE}/{href}"
                 break
 
         if not get_url:
@@ -165,15 +321,15 @@ def download_via_libgen(md5: str, dest: Path, session: requests.Session) -> bool
         if resp.status_code != 200:
             return False
 
-        content = b''
+        content = b""
         for chunk in resp.iter_content(chunk_size=8192):
             content += chunk
 
-        if content[:2] != b'PK' or len(content) < 1000:
+        if content[:2] != b"PK" or len(content) < 1000:
             return False
 
         dest.parent.mkdir(parents=True, exist_ok=True)
-        with open(dest, 'wb') as f:
+        with open(dest, "wb") as f:
             f.write(content)
         return True
 
@@ -197,7 +353,7 @@ def convert_one(epub_path: Path, txt_path: Path) -> bool:
             return False
 
         txt_path.parent.mkdir(parents=True, exist_ok=True)
-        txt_path.write_text(text, encoding='utf-8')
+        txt_path.write_text(text, encoding="utf-8")
         print(f"  [converted] {word_count:,} words")
         return True
 
@@ -209,14 +365,14 @@ def convert_one(epub_path: Path, txt_path: Path) -> bool:
 def title_matches(result_title: str, book: dict) -> bool:
     """Check if a search result title plausibly matches the target book."""
     result_lower = result_title.lower()
-    author_last = book['author'].split()[-1].lower()
+    author_last = book["author"].split()[-1].lower()
     has_author = author_last in result_lower
     # Tiptree may be listed as Sheldon
-    if not has_author and 'tiptree' in book['author'].lower():
-        has_author = 'sheldon' in result_lower or 'tiptree' in result_lower
+    if not has_author and "tiptree" in book["author"].lower():
+        has_author = "sheldon" in result_lower or "tiptree" in result_lower
 
     # Check title word overlap
-    title_words = [w.lower() for w in book['title'].split() if len(w) > 3]
+    title_words = [w.lower() for w in book["title"].split() if len(w) > 3]
     matches = sum(1 for w in title_words if w in result_lower)
 
     # Strong title match (most key words present): don't require author
@@ -233,33 +389,33 @@ def title_matches(result_title: str, book: dict) -> bool:
 
 def acquire_book(book: dict, session: requests.Session) -> bool:
     """Search Anna's Archive, download via libgen.li, convert to txt."""
-    slug = book['slug']
+    slug = book["slug"]
     epub_path = EPUB_DIR / f"{slug}.epub"
     txt_path = TXT_DIR / f"{slug}.txt"
 
     # Already have good txt?
     if txt_path.exists() and txt_path.stat().st_size > 1000:
-        words = len(txt_path.read_text(encoding='utf-8').split())
+        words = len(txt_path.read_text(encoding="utf-8").split())
         print(f"  [skip] Already have txt ({words:,} words)")
         return True
 
     # Have epub but no txt?
     if epub_path.exists() and epub_path.stat().st_size > 1000:
-        print(f"  [skip] Have epub, converting...")
+        print("  [skip] Have epub, converting...")
         return convert_one(epub_path, txt_path)
 
     # Search Anna's Archive
-    query = book.get('search_override', f"{book['author']} {book['title']}")
+    query = book.get("search_override", f"{book['author']} {book['title']}")
     print(f"  [search] {query}")
     time.sleep(REQUEST_DELAY)
     results = search_annas(query, session)
 
     if not results:
-        print(f"  [MISS] No results from Anna's Archive")
+        print("  [MISS] No results from Anna's Archive")
         return False
 
     # Filter results by title match
-    good_results = [r for r in results if title_matches(r['title'], book)]
+    good_results = [r for r in results if title_matches(r["title"], book)]
     if not good_results:
         print(f"  [MISS] {len(results)} results but none matched title+author")
         for r in results[:3]:
@@ -268,8 +424,8 @@ def acquire_book(book: dict, session: requests.Session) -> bool:
 
     # Try each matching result
     for i, result in enumerate(good_results[:5]):
-        print(f"  [try {i+1}] {result['title'][:100]}")
-        md5 = result['md5']
+        print(f"  [try {i + 1}] {result['title'][:100]}")
+        md5 = result["md5"]
 
         time.sleep(REQUEST_DELAY)
         print(f"  [download] md5={md5[:16]}...")
@@ -280,14 +436,14 @@ def acquire_book(book: dict, session: requests.Session) -> bool:
                 return True
             else:
                 # DRM-locked or corrupt, remove and try next
-                print(f"  [drm/corrupt] Removing, trying next result...")
+                print("  [drm/corrupt] Removing, trying next result...")
                 epub_path.unlink(missing_ok=True)
                 txt_path.unlink(missing_ok=True)
                 continue
         else:
-            print(f"  [fail] libgen.li download failed, trying next result...")
+            print("  [fail] libgen.li download failed, trying next result...")
 
-    print(f"  [MISS] All download attempts failed")
+    print("  [MISS] All download attempts failed")
     return False
 
 
@@ -301,17 +457,17 @@ def show_status():
     current_author = None
 
     for book in BOOKS:
-        if book['author'] != current_author:
-            current_author = book['author']
+        if book["author"] != current_author:
+            current_author = book["author"]
             if book != BOOKS[0]:
                 print()
 
-        slug = book['slug']
+        slug = book["slug"]
         txt_path = TXT_DIR / f"{slug}.txt"
         epub_path = EPUB_DIR / f"{slug}.epub"
 
         if txt_path.exists() and txt_path.stat().st_size > 1000:
-            words = len(txt_path.read_text(encoding='utf-8').split())
+            words = len(txt_path.read_text(encoding="utf-8").split())
             status = f"OK ({words:,} words)"
             total_have += 1
             total_words += words
@@ -345,8 +501,8 @@ def main():
 
     books = BOOKS
     if args.author:
-        books = [b for b in books if args.author.lower() in b['author'].lower()]
-    books = [b for b in books if b['priority'] <= args.priority]
+        books = [b for b in books if args.author.lower() in b["author"].lower()]
+    books = [b for b in books if b["priority"] <= args.priority]
 
     if not books:
         print("No books match filters")
@@ -378,7 +534,7 @@ def main():
                 else:
                     failed.append(book)
             else:
-                print(f"  [skip] No epub")
+                print("  [skip] No epub")
                 failed.append(book)
         else:
             if acquire_book(book, session):
@@ -386,7 +542,7 @@ def main():
             else:
                 failed.append(book)
 
-    print(f"\n\n{'='*60}")
+    print(f"\n\n{'=' * 60}")
     print(f"Success: {success}/{len(books)}")
 
     if failed:
@@ -399,5 +555,5 @@ def main():
     show_status()
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

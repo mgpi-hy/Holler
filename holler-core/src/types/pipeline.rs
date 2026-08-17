@@ -77,6 +77,8 @@ pub struct RegisterMap {
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct RegisterConfig {
+    #[serde(default)]
+    pub description: Option<String>,
     pub model: ModelId,
     pub lora: LoraId,
     pub candidates: u32,

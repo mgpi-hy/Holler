@@ -96,9 +96,9 @@ mod tests {
 
         // With 30% jitter, delay(0) is ~1000ms, delay(1) is ~2000ms, delay(2) is ~4000ms
         // Allow wide range for jitter
-        assert!(d0 >= 700 && d0 <= 1300, "d0={d0}");
-        assert!(d1 >= 1400 && d1 <= 2600, "d1={d1}");
-        assert!(d2 >= 2800 && d2 <= 5200, "d2={d2}");
+        assert!((700..=1300).contains(&d0), "d0={d0}");
+        assert!((1400..=2600).contains(&d1), "d1={d1}");
+        assert!((2800..=5200).contains(&d2), "d2={d2}");
     }
 
     #[test]

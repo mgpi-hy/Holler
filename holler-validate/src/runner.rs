@@ -19,8 +19,8 @@ fn default_python_command() -> String {
 #[derive(Deserialize)]
 struct PythonDetectionOutput {
     paragraphs: Vec<ParagraphDetection>,
-    #[serde(default)]
-    summary: Option<serde_json::Value>,
+    #[serde(default, rename = "summary")]
+    _summary: Option<serde_json::Value>,
 }
 
 /// Errors from the validation pipeline.
@@ -64,6 +64,12 @@ impl From<serde_json::Error> for ValidateError {
 /// Runs the Python detection module via subprocess.
 pub struct DetectionRunner {
     python_cmd: String,
+}
+
+impl Default for DetectionRunner {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl DetectionRunner {

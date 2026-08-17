@@ -197,8 +197,8 @@ pub(super) fn make_foil(id: &str, name: &str, foil_of: &str) -> Character {
         role: CharacterRole::Foil,
         foil_of: Some(foil_of.to_string()),
         foil_pressure: "Also faced a ruinous secret; also had someone to protect.".to_string(),
-        foil_divergence: "Chose disclosure; lost the thing they were protecting but kept themselves."
-            .to_string(),
+        foil_divergence:
+            "Chose disclosure; lost the thing they were protecting but kept themselves.".to_string(),
         ..Default::default()
     }
 }
@@ -206,7 +206,7 @@ pub(super) fn make_foil(id: &str, name: &str, foil_of: &str) -> Character {
 /// Build a StoryMap with fully populated scaffold (PlotScaffold + scene Swain
 /// fields + Protagonist/Foil characters). Used by scaffold injection tests.
 pub(super) fn make_story_map_with_scaffold() -> StoryMap {
-    use crate::types::{CharacterRole, PlotScaffold, SceneRole, SpineNode};
+    use crate::types::{PlotScaffold, SceneRole, SpineNode};
     let protagonist = make_protagonist("char_001", "Maren");
     let foil = make_foil("char_003", "Lena", "Maren");
     let scene = make_scene_with_scaffold("scene_001", "spare");
@@ -224,11 +224,7 @@ pub(super) fn make_story_map_with_scaffold() -> StoryMap {
             stakes: "Maren's marriage and everything she has built on silence.".to_string(),
             desire_type: DesireType::Acquisition,
         },
-        characters: vec![
-            protagonist,
-            make_character("char_002", "Soren"),
-            foil,
-        ],
+        characters: vec![protagonist, make_character("char_002", "Soren"), foil],
         scenes: vec![scene],
         threads: vec![make_thread("thread_001", "scene_001")],
         motifs: vec![make_motif("motif_001", "scene_001")],

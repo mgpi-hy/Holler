@@ -126,7 +126,9 @@ impl PipelineRunner {
                 }
                 PipelineStage::Revision => {
                     if run_config.skip_revision {
-                        info!("skip_revision=true; promoting Drafted chunks to Revised and advancing");
+                        info!(
+                            "skip_revision=true; promoting Drafted chunks to Revised and advancing"
+                        );
                         Self::promote_drafted_to_revised(orchestrator)?;
                         orchestrator.advance_stage().await?;
                     } else {
@@ -159,7 +161,9 @@ impl PipelineRunner {
                     // story.txt (scene-break-aware), system_card.md, and
                     // submission.md (story + card together). Pulls from
                     // story_map, frame_decision.json, and blind_review.json.
-                    match crate::integration::submission::SubmissionPacket::build(orchestrator).await {
+                    match crate::integration::submission::SubmissionPacket::build(orchestrator)
+                        .await
+                    {
                         Ok(packet) => {
                             if let Err(e) = packet.write_all(orchestrator.project_dir()).await {
                                 warn!(error = %e, "failed to write submission packet");
@@ -279,11 +283,7 @@ impl PipelineRunner {
         if let Some(ref path) = run_config.pacing_profile_path {
             match Self::load_json_file::<PacingProfile>(path) {
                 Ok(profile) => {
-                    Self::check_schema_version(
-                        profile.schema_version,
-                        path,
-                        "pacing profile",
-                    );
+                    Self::check_schema_version(profile.schema_version, path, "pacing profile");
                     info!(source = %profile.source_cluster, targets = profile.targets.len(), "loaded pacing profile");
                     outliner = outliner.with_pacing_profile(profile);
                 }
@@ -297,11 +297,7 @@ impl PipelineRunner {
         if let Some(ref path) = run_config.beat_template_path {
             match Self::load_json_file::<BeatTemplate>(path) {
                 Ok(template) => {
-                    Self::check_schema_version(
-                        template.schema_version,
-                        path,
-                        "beat template",
-                    );
+                    Self::check_schema_version(template.schema_version, path, "beat template");
                     info!(source = %template.source_cluster, beats = template.beats.len(), "loaded beat template");
                     outliner = outliner.with_beat_template(template);
                 }
@@ -439,7 +435,9 @@ impl PipelineRunner {
                 }
             }
         } else {
-            info!("no register_profiles.ron found in project dir or CWD; drafter running without stylometric targets");
+            info!(
+                "no register_profiles.ron found in project dir or CWD; drafter running without stylometric targets"
+            );
         }
 
         let pipeline = DraftingPipeline::new(
@@ -565,15 +563,6 @@ impl PipelineRunner {
             config.models.blind_reviewers.clone(),
         );
         let outcome = blind_review.execute(orchestrator).await?;
-        if !outcome.approved {
-            tracing::warn!(
-                approvals = outcome.approvals,
-                rejections = outcome.rejections,
-                approval_rate = format!("{:.2}", outcome.approval_rate()),
-                required = format!("{:.2}", outcome.required_approval_rate),
-                "STORY REJECTED by blind review; pipeline will complete but result is flagged"
-            );
-        }
         let path = orchestrator.project_dir().join("blind_review.json");
         match serde_json::to_string_pretty(&outcome) {
             Ok(json) => {
@@ -582,6 +571,14 @@ impl PipelineRunner {
                 }
             }
             Err(e) => warn!(error = %e, "failed to serialize blind review outcome"),
+        }
+        if !outcome.approved {
+            return Err(HollerError::Pipeline(format!(
+                "story rejected by blind review: {}/{} approvals (required rate {:.2})",
+                outcome.approvals,
+                outcome.approvals + outcome.rejections,
+                outcome.required_approval_rate
+            )));
         }
         Ok(())
     }
@@ -621,7 +618,10 @@ mod tests {
                 .unwrap_or("")
                 .to_lowercase();
 
-            let text = if sys.contains("classify") && sys.contains("pitch") && sys.contains("genre frame") {
+            let text = if sys.contains("classify")
+                && sys.contains("pitch")
+                && sys.contains("genre frame")
+            {
                 // Frame classifier: return a valid bebop_ratfic decision
                 serde_json::json!({
                     "primary_frame": "bebop_ratfic",
@@ -644,7 +644,8 @@ mod tests {
                     "collision": "Elena asks to record",
                     "incompatibility": "the language cannot be both preserved and kept",
                     "belief_about_protagonist": "she is here to extract, not to learn"
-                }"#.to_string()
+                }"#
+                .to_string()
             } else if sys.contains("designing the protagonist's structure") {
                 // PlotDesign: protagonist sheet
                 r#"{
@@ -673,7 +674,8 @@ mod tests {
                     "controlling_idea": "Respect is preserved through relinquishment.",
                     "forced_choice": "preserve the recording vs honor the speaker's request",
                     "irreversibility_test": "she erases the tape in front of him"
-                }"#.to_string()
+                }"#
+                .to_string()
             } else if sys.contains("plot-structure validator") {
                 // PlotCheck LLM judges
                 r#"{"verdict": "PASS", "reason": "mock pass"}"#.to_string()

@@ -4,12 +4,86 @@ Usage:
     python -m holler_ml.beats extract <corpus_json> <output_dir> [--model sonnet] [--works w1,w2]
     python -m holler_ml.beats templates <beats_dir> <output_dir> [--min-frequency 0.3]
     python -m holler_ml.beats templates <beats_dir> <output_dir> --pacing-clusters <clusters_json>
+    python -m holler_ml.beats run <corpus_json> <output_dir> [--model opus]
 """
+
 from __future__ import annotations
 
 import argparse
 import json
 import sys
+from pathlib import Path
+
+from holler_ml.beats.extractor import DEFAULT_BEAT_MODEL
+
+
+def run_pipeline(
+    corpus_path: str | Path,
+    output_dir: str | Path,
+    *,
+    model: str = DEFAULT_BEAT_MODEL,
+    works: list[str] | None = None,
+    max_workers: int = 1,
+    min_frequency: float = 0.3,
+    pacing_clusters_path: str | Path | None = None,
+) -> dict:
+    """Extract beats and materialize runtime templates in one fail-closed stage."""
+    corpus_path = Path(corpus_path)
+    output_dir = Path(output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+    (output_dir / "manifest.json").unlink(missing_ok=True)
+
+    from holler_ml.beats.extractor import extract_all_beats
+    from holler_ml.beats.templates import materialize_templates
+
+    extract_all_beats(
+        corpus_path,
+        output_dir,
+        model=model,
+        works=works,
+        max_workers=max_workers,
+        allow_partial=False,
+    )
+    return materialize_templates(
+        output_dir,
+        output_dir,
+        min_frequency=min_frequency,
+        pacing_clusters_path=pacing_clusters_path,
+        source_corpus_path=corpus_path,
+    )
+
+
+def _add_extraction_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--model",
+        default=DEFAULT_BEAT_MODEL,
+        help=f"Claude model to use (default: {DEFAULT_BEAT_MODEL})",
+    )
+    parser.add_argument(
+        "--works",
+        default=None,
+        help="Comma-separated list of work names to process (default: all)",
+    )
+    parser.add_argument(
+        "--workers",
+        type=int,
+        default=4,
+        help="Number of parallel Claude calls (default: 4)",
+    )
+
+
+def _add_template_options(parser: argparse.ArgumentParser) -> None:
+    parser.add_argument(
+        "--min-frequency",
+        type=float,
+        default=0.3,
+        help="Minimum beat frequency to include in template (default: 0.3)",
+    )
+    parser.add_argument(
+        "--pacing-clusters",
+        default=None,
+        help="Path to pacing_clusters.json for cluster-based templates",
+    )
 
 
 def main() -> None:
@@ -26,17 +100,11 @@ def main() -> None:
     )
     extract_p.add_argument("input", help="Path to corpus_export.json")
     extract_p.add_argument("output", help="Output directory for per-work beat JSONs")
+    _add_extraction_options(extract_p)
     extract_p.add_argument(
-        "--model", default="opus",
-        help="Claude model to use (default: opus)",
-    )
-    extract_p.add_argument(
-        "--works", default=None,
-        help="Comma-separated list of work names to process (default: all)",
-    )
-    extract_p.add_argument(
-        "--workers", type=int, default=4,
-        help="Number of parallel Claude calls (default: 4)",
+        "--allow-partial",
+        action="store_true",
+        help="Acknowledge extraction failures and write a non-materializable partial summary",
     )
 
     # templates
@@ -46,82 +114,65 @@ def main() -> None:
     )
     templates_p.add_argument("beats_dir", help="Directory with per-work beat JSONs")
     templates_p.add_argument("output", help="Output directory for templates")
-    templates_p.add_argument(
-        "--min-frequency", type=float, default=0.3,
-        help="Minimum beat frequency to include in template (default: 0.3)",
+    _add_template_options(templates_p)
+
+    run_p = subparsers.add_parser(
+        "run",
+        help="Extract beats and materialize runtime templates",
     )
-    templates_p.add_argument(
-        "--pacing-clusters", default=None,
-        help="Path to pacing_clusters.json for cluster-based templates",
-    )
+    run_p.add_argument("input", help="Path to corpus_export.json")
+    run_p.add_argument("output", help="Output directory for extraction and templates")
+    _add_extraction_options(run_p)
+    _add_template_options(run_p)
 
     args = parser.parse_args()
 
-    if args.command == "extract":
-        from holler_ml.beats.extractor import extract_all_beats
+    try:
+        if args.command == "extract":
+            from holler_ml.beats.extractor import extract_all_beats
 
-        works = args.works.split(",") if args.works else None
-        extract_all_beats(
-            args.input, args.output,
-            model=args.model, works=works, max_workers=args.workers,
-        )
+            works = args.works.split(",") if args.works else None
+            extract_all_beats(
+                args.input,
+                args.output,
+                model=args.model,
+                works=works,
+                max_workers=args.workers,
+                allow_partial=args.allow_partial,
+            )
+        elif args.command == "templates":
+            from holler_ml.beats.templates import materialize_templates
 
-    elif args.command == "templates":
-        from holler_ml.beats.templates import (
-            compute_templates_by_desire_type,
-            compute_templates_by_pacing_cluster,
-            export_for_rust,
-            load_beat_extractions,
-        )
-
-        extractions = load_beat_extractions(args.beats_dir)
-        if not extractions:
-            print("ERROR: No beat extractions found.", file=sys.stderr)
-            sys.exit(1)
-
-        print(f"Loaded {len(extractions)} beat extractions.", file=sys.stderr)
-
-        # Always compute by desire type
-        by_desire = compute_templates_by_desire_type(extractions)
-        print(f"\nTemplates by desire type:", file=sys.stderr)
-        for dt, tmpl in by_desire.items():
-            n_beats = len(tmpl["beats"])
-            print(f"  {dt}: {tmpl['n_works']} works, {n_beats} beat types", file=sys.stderr)
-
-        export_for_rust(by_desire, args.output, min_frequency=args.min_frequency)
-
-        # Optionally compute by pacing cluster
-        if args.pacing_clusters:
-            with open(args.pacing_clusters, "r", encoding="utf-8") as f:
-                pacing_data = json.load(f)
-
-            # Extract work -> cluster mapping
-            clusters = {}
-            for entry in pacing_data.get("work_assignments", []):
-                clusters[entry["work"]] = entry["cluster"]
-
-            by_cluster = compute_templates_by_pacing_cluster(extractions, clusters)
-            print(f"\nTemplates by pacing cluster:", file=sys.stderr)
-            for cl, tmpl in by_cluster.items():
-                n_beats = len(tmpl["beats"])
-                print(
-                    f"  Cluster {cl}: {tmpl['n_works']} works, {n_beats} beat types",
-                    file=sys.stderr,
-                )
-
-            # Save cluster templates
-            from pathlib import Path
-            out = Path(args.output)
-            with open(out / "beat_templates_by_cluster.json", "w") as f:
-                json.dump(by_cluster, f, indent=2)
-            print(f"Wrote beat_templates_by_cluster.json", file=sys.stderr)
-
-        # Save full analysis
-        from pathlib import Path
-        out = Path(args.output)
-        with open(out / "beat_analysis.json", "w") as f:
-            json.dump({"by_desire_type": by_desire}, f, indent=2)
-        print(f"Wrote beat_analysis.json", file=sys.stderr)
+            manifest = materialize_templates(
+                args.beats_dir,
+                args.output,
+                min_frequency=args.min_frequency,
+                pacing_clusters_path=args.pacing_clusters,
+            )
+            print(
+                f"Materialized {len(manifest['runtime_templates'])} "
+                "runtime beat templates.",
+                file=sys.stderr,
+            )
+        else:
+            works = args.works.split(",") if args.works else None
+            manifest = run_pipeline(
+                args.input,
+                args.output,
+                model=args.model,
+                works=works,
+                max_workers=args.workers,
+                min_frequency=args.min_frequency,
+                pacing_clusters_path=args.pacing_clusters,
+            )
+            print(
+                f"Extracted and materialized {len(manifest['runtime_templates'])} "
+                "runtime beat templates.",
+                file=sys.stderr,
+            )
+    except (OSError, RuntimeError, ValueError, json.JSONDecodeError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":

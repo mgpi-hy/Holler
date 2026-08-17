@@ -161,48 +161,48 @@ impl DialogueDrafter {
                 .integrate_dialogue_prose(&mechanical_full, scene_ctx, paragraphs_before)
                 .await;
 
-            if let Ok(new_text) = rewritten {
-                if !new_text.is_empty() {
-                    // Split the rewritten text back into paragraphs on double newlines.
-                    // If the model returned fewer/more paragraphs than we have records,
-                    // assign what we can and leave the rest unchanged.
-                    let sections: Vec<&str> = new_text
-                        .split("\n\n")
-                        .map(|s| s.trim())
-                        .filter(|s| !s.is_empty() && *s != "---")
-                        .collect();
+            if let Ok(new_text) = rewritten
+                && !new_text.is_empty()
+            {
+                // Split the rewritten text back into paragraphs on double newlines.
+                // If the model returned fewer/more paragraphs than we have records,
+                // assign what we can and leave the rest unchanged.
+                let sections: Vec<&str> = new_text
+                    .split("\n\n")
+                    .map(|s| s.trim())
+                    .filter(|s| !s.is_empty() && *s != "---")
+                    .collect();
 
-                    for (i, dp) in drafted.iter_mut().enumerate() {
-                        if let Some(section) = sections.get(i) {
-                            // Echo guard #1: skip v2 if the section has substantial
-                            // verbatim overlap with any preceding prose paragraph.
-                            // Catches the case where the model re-emits the
-                            // injected context text instead of new dialogue prose.
-                            let is_echo = paragraphs_before.iter().any(|prior| {
-                                jaccard_word_overlap(section, prior) > 0.6
-                            });
-                            if is_echo {
-                                tracing::warn!(
-                                    paragraph_index = i,
-                                    "integrate_dialogue_prose: v2 echo detected \
+                for (i, dp) in drafted.iter_mut().enumerate() {
+                    if let Some(section) = sections.get(i) {
+                        // Echo guard #1: skip v2 if the section has substantial
+                        // verbatim overlap with any preceding prose paragraph.
+                        // Catches the case where the model re-emits the
+                        // injected context text instead of new dialogue prose.
+                        let is_echo = paragraphs_before
+                            .iter()
+                            .any(|prior| jaccard_word_overlap(section, prior) > 0.6);
+                        if is_echo {
+                            tracing::warn!(
+                                paragraph_index = i,
+                                "integrate_dialogue_prose: v2 echo detected \
                                      (jaccard > 0.6 against preceding prose); keeping v1"
-                                );
-                                continue;
-                            }
-                            // Echo guard #2: dedupe internally-repeated dialogue
-                            // lines within the same section. Opus occasionally
-                            // emits a line as initial dialogue and then again
-                            // when "X pressed on" — the result is the same
-                            // quoted text appearing twice in one paragraph.
-                            let cleaned = dedupe_repeated_quoted_lines(section);
-                            dp.record.versions.push(Version {
-                                number: 2,
-                                text: cleaned,
-                                source: VersionSource::Drafted,
-                                timestamp: Utc::now(),
-                            });
-                            dp.record.current_version = 2;
+                            );
+                            continue;
                         }
+                        // Echo guard #2: dedupe internally-repeated dialogue
+                        // lines within the same section. Opus occasionally
+                        // emits a line as initial dialogue and then again
+                        // when "X pressed on" — the result is the same
+                        // quoted text appearing twice in one paragraph.
+                        let cleaned = dedupe_repeated_quoted_lines(section);
+                        dp.record.versions.push(Version {
+                            number: 2,
+                            text: cleaned,
+                            source: VersionSource::Drafted,
+                            timestamp: Utc::now(),
+                        });
+                        dp.record.current_version = 2;
                     }
                 }
             }
@@ -225,14 +225,14 @@ impl DialogueDrafter {
             scene_ctx.scene.summary, scene_ctx.scene.register, scene_ctx.scene.emotional_target
         );
 
-        if !paragraphs_before.is_empty() {
-            if let Some(last) = paragraphs_before.last() {
-                let suffix = preceding_prose_suffix(last);
-                context.push_str(&format!(
-                    "\n\nPreceding prose: [The preceding paragraph ends with: \"...{}\"]",
-                    suffix
-                ));
-            }
+        if !paragraphs_before.is_empty()
+            && let Some(last) = paragraphs_before.last()
+        {
+            let suffix = preceding_prose_suffix(last);
+            context.push_str(&format!(
+                "\n\nPreceding prose: [The preceding paragraph ends with: \"...{}\"]",
+                suffix
+            ));
         }
 
         let system_prompt = format!(
@@ -600,14 +600,44 @@ pub fn dedupe_repeated_quoted_lines(text: &str) -> String {
     }
     // Apply drops in reverse so byte indices stay valid.
     let mut out = text.to_string();
-    drop_ranges.sort_by(|a, b| b.0.cmp(&a.0));
+    drop_ranges.sort_by_key(|range| std::cmp::Reverse(range.0));
     for (s, e) in drop_ranges {
         if e <= out.len() && s <= e {
             out.replace_range(s..e, "");
         }
     }
     // Collapse double spaces / leading-trailing whitespace introduced by the cut.
-    out.split_whitespace().collect::<Vec<_>>().join(" ").trim().to_string()
+    out.split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+        .trim()
+        .to_string()
+}
+
+fn make_dialogue_record(
+    text: &str,
+    scene_ctx: &SceneContext,
+    plan: &ParagraphPlan,
+) -> ParagraphRecord {
+    ParagraphRecord {
+        id: ParagraphId::new(),
+        scene_id: scene_ctx.scene.id.clone(),
+        register: plan.register.clone(),
+        is_dialogue: true,
+        is_disposable: false,
+        annotations: Annotations {
+            foreshadowing: plan.active_threads.clone(),
+            motifs: plan.active_motifs.clone(),
+            purpose: plan.purpose.clone(),
+        },
+        versions: vec![Version {
+            number: 1,
+            text: text.to_string(),
+            source: VersionSource::Drafted,
+            timestamp: Utc::now(),
+        }],
+        current_version: 1,
+    }
 }
 
 #[cfg(test)]
@@ -619,7 +649,11 @@ mod dedupe_tests {
         let text = "\"Receipt is what is being asked, by your hand, against whatever ledger entry,\" she said. The room was quiet. \"Receipt is what is being asked, by your hand, against whatever ledger entry,\" she pressed on.";
         let out = dedupe_repeated_quoted_lines(text);
         let count = out.matches("Receipt is what is being asked").count();
-        assert_eq!(count, 1, "expected exactly one occurrence after dedupe, got: {}", out);
+        assert_eq!(
+            count, 1,
+            "expected exactly one occurrence after dedupe, got: {}",
+            out
+        );
     }
 
     #[test]
@@ -647,7 +681,11 @@ mod dedupe_tests {
         let text = "\"Hannah. Hannah, come away in. You'll wake the bay,\" Effie Macritchie said. Effie came as far as the schoolhouse step and no farther. \"Hannah. Hannah, come away in. You'll wake the bay.\"";
         let out = dedupe_repeated_quoted_lines(text);
         let count = out.matches("come away in").count();
-        assert_eq!(count, 1, "expected exactly one occurrence after dedupe, got: {}", out);
+        assert_eq!(
+            count, 1,
+            "expected exactly one occurrence after dedupe, got: {}",
+            out
+        );
     }
 
     #[test]
@@ -658,31 +696,5 @@ mod dedupe_tests {
 
         assert!(suffix.len() <= 150);
         assert!(text.ends_with(suffix));
-    }
-}
-
-fn make_dialogue_record(
-    text: &str,
-    scene_ctx: &SceneContext,
-    plan: &ParagraphPlan,
-) -> ParagraphRecord {
-    ParagraphRecord {
-        id: ParagraphId::new(),
-        scene_id: scene_ctx.scene.id.clone(),
-        register: plan.register.clone(),
-        is_dialogue: true,
-        is_disposable: false,
-        annotations: Annotations {
-            foreshadowing: plan.active_threads.clone(),
-            motifs: plan.active_motifs.clone(),
-            purpose: plan.purpose.clone(),
-        },
-        versions: vec![Version {
-            number: 1,
-            text: text.to_string(),
-            source: VersionSource::Drafted,
-            timestamp: Utc::now(),
-        }],
-        current_version: 1,
     }
 }

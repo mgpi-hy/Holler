@@ -63,7 +63,11 @@ pub struct ClaudeClient {
 impl ClaudeClient {
     pub fn new(api_key: String) -> Self {
         Self {
-            http: Client::new(),
+            http: Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(300))
+                .build()
+                .expect("valid HTTP client configuration"),
             api_key,
         }
     }
@@ -90,7 +94,10 @@ impl ClaudeClient {
         }
     }
 
-    fn translate_response(&self, resp: AnthropicResponse) -> CompletionResponse {
+    fn translate_response(
+        &self,
+        resp: AnthropicResponse,
+    ) -> Result<CompletionResponse, HollerError> {
         let text = resp
             .content
             .iter()
@@ -98,7 +105,13 @@ impl ClaudeClient {
             .collect::<Vec<_>>()
             .join("");
 
-        CompletionResponse {
+        if text.trim().is_empty() {
+            return Err(HollerError::Pipeline(
+                "Anthropic returned an empty completion".to_string(),
+            ));
+        }
+
+        Ok(CompletionResponse {
             text,
             token_count: TokenCount {
                 input: resp.usage.input_tokens,
@@ -107,7 +120,7 @@ impl ClaudeClient {
             model: ModelId(resp.model),
             request_id: resp.id,
             timestamp: Utc::now(),
-        }
+        })
     }
 }
 
@@ -149,6 +162,6 @@ impl ModelClient for ClaudeClient {
         }
 
         let api_response: AnthropicResponse = response.json().await?;
-        Ok(self.translate_response(api_response))
+        self.translate_response(api_response)
     }
 }

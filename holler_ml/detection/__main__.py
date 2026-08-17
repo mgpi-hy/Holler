@@ -4,6 +4,7 @@ Usage:
     python -m holler_ml.detection detect <input.json> <output.json> [--pangram-key KEY] [--gptzero-key KEY]
     python -m holler_ml.detection summary <detection_results.json>
 """
+
 from __future__ import annotations
 
 import argparse
@@ -14,9 +15,7 @@ from pathlib import Path
 
 
 def main():
-    parser = argparse.ArgumentParser(
-        description="AI text detection via Pangram and GPTZero"
-    )
+    parser = argparse.ArgumentParser(description="AI text detection via Pangram and GPTZero")
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     # --- detect ---

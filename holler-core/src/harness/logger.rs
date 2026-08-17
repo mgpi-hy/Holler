@@ -44,6 +44,9 @@ impl Logger {
             .open(&self.path)
             .await?;
         file.write_all(line.as_bytes()).await?;
+        // Tokio file writes may still be buffered when `write_all` returns. Flush before
+        // releasing the mutex so a following append or reader observes this complete entry.
+        file.flush().await?;
         Ok(())
     }
 

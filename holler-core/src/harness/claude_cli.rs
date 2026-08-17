@@ -17,6 +17,12 @@ pub struct ClaudeCliClient {
     command: String,
 }
 
+impl Default for ClaudeCliClient {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
 impl ClaudeCliClient {
     pub fn new() -> Self {
         // On Windows, npm-installed CLIs are .cmd scripts.
@@ -84,6 +90,7 @@ impl ModelClient for ClaudeCliClient {
         cmd.stdin(std::process::Stdio::piped());
         cmd.stdout(std::process::Stdio::piped());
         cmd.stderr(std::process::Stdio::piped());
+        cmd.kill_on_drop(true);
 
         // Write system prompt to a temp file to avoid Windows argument length limits.
         let _sys_prompt_file = if let Some(sys) = &request.system_prompt {
@@ -124,7 +131,18 @@ impl ModelClient for ClaudeCliClient {
             // Drop stdin to signal EOF
         }
 
-        let output = child.wait_with_output().await.map_err(|e| {
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(300),
+            child.wait_with_output(),
+        )
+        .await
+        .map_err(|_| {
+            HollerError::Pipeline(format!(
+                "claude CLI '{}' timed out after 300 seconds",
+                self.command
+            ))
+        })?
+        .map_err(|e| {
             HollerError::Pipeline(format!(
                 "failed to wait for claude CLI '{}': {e}",
                 self.command

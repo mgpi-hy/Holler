@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clap::{Parser, Subcommand};
@@ -10,6 +10,7 @@ use holler_core::harness::{
     OpenAiCompatibleClient, RetryClient, RoutingClient, TogetherClient,
 };
 use holler_core::integration::runner::{PipelineRunner, RunConfig};
+use holler_core::ledger::Ledger;
 use holler_core::loom::OpusSelector;
 use holler_core::orchestrator::{Orchestrator, load_config};
 use holler_core::types::{PipelineStage, RegisterMap};
@@ -32,6 +33,10 @@ enum Command {
         /// Path to config.ron file
         #[arg(short, long)]
         config: PathBuf,
+
+        /// Remove an existing non-empty project directory before initialization.
+        #[arg(long)]
+        force: bool,
     },
 
     /// Run the full pipeline from current stage to completion
@@ -156,6 +161,30 @@ enum Command {
         project: PathBuf,
     },
 
+    /// Emit a schema-versioned JSON project view for the local UI.
+    ProjectJson {
+        /// Project directory path
+        #[arg(short, long)]
+        project: PathBuf,
+    },
+
+    /// Update scene registers through the typed Rust StoryMap schema.
+    SetSceneRegisters {
+        /// Project directory path
+        #[arg(short, long)]
+        project: PathBuf,
+        /// JSON object mapping scene IDs to register names.
+        #[arg(long)]
+        updates_json: String,
+    },
+
+    /// Reconstruct pipeline state from paragraph records after missing/corrupt state.
+    Recover {
+        /// Project directory path
+        #[arg(short, long)]
+        project: PathBuf,
+    },
+
     /// Show current pipeline status
     Status {
         /// Project directory path
@@ -203,9 +232,66 @@ async fn main() {
     }
 }
 
+struct ProjectLock {
+    _file: std::fs::File,
+}
+
+fn acquire_project_lock(project: &Path) -> Result<ProjectLock, HollerError> {
+    std::fs::create_dir_all(project)?;
+    let lock_path = project.join(".holler.lock");
+    let file = std::fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&lock_path)?;
+    file.try_lock().map_err(|error| {
+        HollerError::Pipeline(format!(
+            "project '{}' is locked by another HOLLER writer: {error}",
+            project.display()
+        ))
+    })?;
+    Ok(ProjectLock { _file: file })
+}
+
+fn prepare_project_dir(project: &Path, force: bool) -> Result<(), HollerError> {
+    if !project.exists() {
+        return Ok(());
+    }
+
+    let metadata = std::fs::metadata(project)?;
+    let nonempty = if metadata.is_dir() {
+        std::fs::read_dir(project)?.next().transpose()?.is_some()
+    } else {
+        true
+    };
+    if !nonempty {
+        return Ok(());
+    }
+    if !force {
+        return Err(HollerError::Pipeline(format!(
+            "project directory '{}' is not empty; choose a new path or pass --force to replace it",
+            project.display()
+        )));
+    }
+
+    if metadata.is_dir() {
+        std::fs::remove_dir_all(project)?;
+    } else {
+        std::fs::remove_file(project)?;
+    }
+    Ok(())
+}
+
 async fn run(cli: Cli) -> Result<(), HollerError> {
     match cli.command {
-        Command::New { project, config } => {
+        Command::New {
+            project,
+            config,
+            force,
+        } => {
+            prepare_project_dir(&project, force)?;
+            let _project_lock = acquire_project_lock(&project)?;
             let config = load_config(&config)?;
             let mut orch = Orchestrator::new(&project, config);
             orch.init_project().await?;
@@ -227,13 +313,14 @@ async fn run(cli: Cli) -> Result<(), HollerError> {
             beat_template_path,
             pacing_profile_path,
         } => {
+            let _project_lock = acquire_project_lock(&project)?;
             let cli_premise = premise.clone();
             let cli_pitch = pitch.clone();
             let mut orch = Orchestrator::resume(&project)?;
 
             // Parse --frame into FrameId, warn on unknown values.
             let frame_override = frame.map(|s| {
-                let parsed = holler_core::frames::FrameId::from_str(&s);
+                let parsed = holler_core::frames::FrameId::parse(&s);
                 if parsed.is_none() {
                     eprintln!(
                         "warning: unknown --frame value '{}', falling back to classifier",
@@ -282,6 +369,7 @@ async fn run(cli: Cli) -> Result<(), HollerError> {
             target_length,
             claude_cli,
         } => {
+            let _project_lock = acquire_project_lock(&project)?;
             let target = parse_stage(&stage)?;
             let mut orch = Orchestrator::resume(&project)?;
 
@@ -304,6 +392,67 @@ async fn run(cli: Cli) -> Result<(), HollerError> {
             let status = orch.status_summary();
             println!("resumed project at {}", project.display());
             print_status(&status);
+            Ok(())
+        }
+
+        Command::ProjectJson { project } => {
+            let display_path = project.to_string_lossy().replace('\\', "/");
+            let view =
+                holler_core::project_view::load_project_view(&project, &display_path).await?;
+            serde_json::to_writer(std::io::stdout().lock(), &view)?;
+            println!();
+            Ok(())
+        }
+
+        Command::SetSceneRegisters {
+            project,
+            updates_json,
+        } => {
+            let _project_lock = acquire_project_lock(&project)?;
+            let updates: HashMap<String, String> = serde_json::from_str(&updates_json)?;
+            let ledger = Ledger::new(&project);
+            let mut story_map = ledger
+                .load_story_map()
+                .await?
+                .ok_or_else(|| HollerError::Pipeline("story_map.ron not found".to_string()))?;
+            for (scene_id, register) in updates {
+                if register.is_empty()
+                    || register.len() > 128
+                    || !register.bytes().all(|byte| {
+                        byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.' | b':')
+                    })
+                {
+                    return Err(HollerError::Pipeline(format!(
+                        "invalid register name for scene {scene_id}: {register:?}"
+                    )));
+                }
+                let scene = story_map
+                    .scenes
+                    .iter_mut()
+                    .find(|scene| scene.id.to_string() == scene_id)
+                    .ok_or_else(|| {
+                        HollerError::Pipeline(format!("unknown scene ID: {scene_id}"))
+                    })?;
+                scene.register = register;
+            }
+            ledger.save_story_map(&story_map).await?;
+            let display_path = project.to_string_lossy().replace('\\', "/");
+            let view =
+                holler_core::project_view::load_project_view(&project, &display_path).await?;
+            serde_json::to_writer(std::io::stdout().lock(), &view)?;
+            println!();
+            Ok(())
+        }
+
+        Command::Recover { project } => {
+            let _project_lock = acquire_project_lock(&project)?;
+            let orch = Orchestrator::resume_from_ledger(&project).await?;
+            orch.save_state().await?;
+            println!(
+                "recovered project state from ledger at {}",
+                project.display()
+            );
+            print_status(&orch.status_summary());
             Ok(())
         }
 
@@ -332,6 +481,7 @@ async fn run(cli: Cli) -> Result<(), HollerError> {
         }
 
         Command::Packet { project } => {
+            let _project_lock = acquire_project_lock(&project)?;
             let orch = Orchestrator::resume(&project)?;
             let packet =
                 holler_core::integration::submission::SubmissionPacket::build(&orch).await?;
@@ -635,5 +785,74 @@ mod tests {
 
         assert_eq!(config.pitch, "explicit pitch");
         assert_eq!(config.frame_override, Some(FrameId::HeistCaper));
+    }
+
+    #[test]
+    fn new_refuses_a_nonempty_project_without_force() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("story_map.ron"), "stale").unwrap();
+
+        let result = prepare_project_dir(dir.path(), false);
+
+        assert!(
+            matches!(result, Err(HollerError::Pipeline(message)) if message.contains("not empty"))
+        );
+        assert!(dir.path().join("story_map.ron").exists());
+    }
+
+    #[test]
+    fn forced_new_clears_the_existing_project_before_initialization() {
+        let parent = tempfile::tempdir().unwrap();
+        let project = parent.path().join("story");
+        std::fs::create_dir_all(project.join("paragraphs")).unwrap();
+        std::fs::write(project.join("paragraphs/stale.ron"), "stale").unwrap();
+
+        prepare_project_dir(&project, true).unwrap();
+
+        assert!(!project.exists());
+    }
+
+    #[test]
+    fn project_lock_rejects_a_second_writer() {
+        let project = tempfile::tempdir().unwrap();
+        let first = acquire_project_lock(project.path()).unwrap();
+
+        let second = acquire_project_lock(project.path());
+
+        assert!(
+            matches!(second, Err(HollerError::Pipeline(message)) if message.contains("locked"))
+        );
+        drop(first);
+        acquire_project_lock(project.path()).unwrap();
+    }
+
+    #[test]
+    fn recover_command_is_explicitly_available() {
+        let cli = Cli::try_parse_from(["holler", "recover", "--project", "story"]).unwrap();
+        assert!(
+            matches!(cli.command, Command::Recover { project } if project.as_path() == Path::new("story"))
+        );
+    }
+
+    #[test]
+    fn project_json_command_is_available_for_schema_aware_ui_reads() {
+        let cli = Cli::try_parse_from(["holler", "project-json", "--project", "story"]).unwrap();
+        assert!(
+            matches!(cli.command, Command::ProjectJson { project } if project.as_path() == Path::new("story"))
+        );
+    }
+
+    #[test]
+    fn scene_register_updates_are_a_typed_rust_command() {
+        let cli = Cli::try_parse_from([
+            "holler",
+            "set-scene-registers",
+            "--project",
+            "story",
+            "--updates-json",
+            r#"{"scene-1":"dialogue"}"#,
+        ])
+        .unwrap();
+        assert!(matches!(cli.command, Command::SetSceneRegisters { .. }));
     }
 }

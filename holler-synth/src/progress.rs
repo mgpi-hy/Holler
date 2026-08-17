@@ -64,8 +64,12 @@ impl SynthProgress {
     }
 
     /// Progress file path for a register within an output directory.
-    pub fn file_path(output_dir: &Path, register: &str) -> PathBuf {
-        output_dir.join(format!("{}_progress.ron", register))
+    pub fn file_path(
+        output_dir: &Path,
+        register: &str,
+    ) -> Result<PathBuf, crate::claude::SynthError> {
+        validate_register_filename(register)?;
+        Ok(output_dir.join(format!("{}_progress.ron", register)))
     }
 
     pub fn load(path: &Path) -> Result<Self, crate::claude::SynthError> {
@@ -88,6 +92,22 @@ impl SynthProgress {
         std::fs::rename(&tmp, path)?;
         Ok(())
     }
+}
+
+pub(crate) fn validate_register_filename(register: &str) -> Result<(), crate::claude::SynthError> {
+    if register.is_empty()
+        || register.len() > 128
+        || !register
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-' | b'.'))
+        || register == "."
+        || register == ".."
+    {
+        return Err(crate::claude::SynthError::Config(format!(
+            "invalid register name for output filename: {register:?}"
+        )));
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -133,5 +153,24 @@ mod tests {
         assert!(loaded.skipped_ids.contains("p_002"));
 
         std::fs::remove_file(&path).unwrap();
+    }
+
+    #[test]
+    fn register_filename_cannot_escape_output_directory() {
+        let output = Path::new("training_data");
+        assert_eq!(
+            SynthProgress::file_path(output, "sparse-v1").unwrap(),
+            output.join("sparse-v1_progress.ron")
+        );
+        for unsafe_name in [
+            "",
+            ".",
+            "..",
+            "../escape",
+            "nested/escape",
+            "nested\\escape",
+        ] {
+            assert!(SynthProgress::file_path(output, unsafe_name).is_err());
+        }
     }
 }

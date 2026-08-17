@@ -4,6 +4,7 @@ Uses registers_v2.json (paragraph_ids per register) + stylometry_v2_output.json
 (32 features per paragraph) to produce per-register feature bounds
 (mean +/- 1 sigma) in the RON shape the Rust RegisterProfiles expects.
 """
+
 from __future__ import annotations
 
 import json
@@ -11,7 +12,6 @@ import sys
 from pathlib import Path
 
 import numpy as np
-
 
 ROOT = Path(__file__).resolve().parent.parent
 REGISTERS = ROOT / "registers_v2.json"
@@ -57,10 +57,7 @@ def main() -> None:
             std = float(stds[idx])
             lo = max(mean - SIGMA * std, 0.0)
             hi = mean + SIGMA * std
-            lines.append(
-                f'                "{feat}": FeatureTarget('
-                f"min: {lo:.6}, max: {hi:.6}),"
-            )
+            lines.append(f'                "{feat}": FeatureTarget(min: {lo:.6}, max: {hi:.6}),')
         lines.append("            },")
         lines.append("        ),")
 

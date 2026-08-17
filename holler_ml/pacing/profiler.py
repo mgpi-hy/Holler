@@ -1,4 +1,5 @@
 """Pacing profiler: compute per-work pacing curves from stylometric feature vectors."""
+
 from __future__ import annotations
 
 import re
@@ -8,19 +9,23 @@ from typing import Any
 
 import numpy as np
 
-
 # ---------------------------------------------------------------------------
 # Feature index registry (indices into the 32-element stylometry vector)
 # ---------------------------------------------------------------------------
 
 PACING_FEATURES: dict[str, int] = {
-    "sentence_length": 1,       # sentence_length_mean
-    "vocabulary_richness": 6,   # ttr
-    "syntactic_complexity": 15, # clause_count_per_sentence
-    "clause_density": 18,       # commas_per_sentence
+    "sentence_length": 1,  # sentence_length_mean
+    "vocabulary_richness": 6,  # ttr
+    "syntactic_complexity": 15,  # clause_count_per_sentence
+    "clause_density": 18,  # commas_per_sentence
 }
 
 _FEATURE_NAMES = list(PACING_FEATURES.keys())
+RUNTIME_PACING_FEATURES = (
+    "sentence_length",
+    "vocabulary_richness",
+    "syntactic_complexity",
+)
 
 _LAST_DIGITS_RE = re.compile(r"^(.+)_(\d+)$")
 
@@ -28,6 +33,7 @@ _LAST_DIGITS_RE = re.compile(r"^(.+)_(\d+)$")
 # ---------------------------------------------------------------------------
 # ID parsing
 # ---------------------------------------------------------------------------
+
 
 def parse_work_name(paragraph_id: str) -> tuple[str, int]:
     """Extract (work_name, paragraph_index) from an ID like 'a_tale_of_two_cities_0042'.
@@ -49,6 +55,7 @@ def parse_work_name(paragraph_id: str) -> tuple[str, int]:
 # Smoothing
 # ---------------------------------------------------------------------------
 
+
 def _rolling_mean(values: np.ndarray, window: int) -> np.ndarray:
     """Apply a centred rolling mean with edge padding (mirror)."""
     if len(values) == 0:
@@ -65,10 +72,12 @@ def _rolling_mean(values: np.ndarray, window: int) -> np.ndarray:
 # Core function
 # ---------------------------------------------------------------------------
 
+
 def compute_pacing_curves(
     stylometry_records: list[dict],
     min_word_count: int = 20,
     smoothing_window: float = 0.1,
+    min_paragraphs: int = 5,
 ) -> dict[str, dict]:
     """Compute per-work pacing curves from stylometry records.
 
@@ -79,6 +88,7 @@ def compute_pacing_curves(
                             analyzer emits for short paragraphs, are skipped).
         smoothing_window:   Rolling-mean window as a fraction of work length.
                             Effective minimum is 5 paragraphs.
+        min_paragraphs:     Skip works with fewer valid paragraphs (default: 5).
 
     Returns:
         Dict mapping work_name -> {
@@ -99,22 +109,25 @@ def compute_pacing_curves(
 
     results: dict[str, dict] = {}
 
-    for work_name, paragraphs in work_paragraphs.items():
+    if min_paragraphs < 2:
+        raise ValueError("min_paragraphs must be at least 2")
+    if not 0.0 < smoothing_window <= 1.0:
+        raise ValueError("smoothing_window must be in the interval (0, 1]")
+
+    for work_name in sorted(work_paragraphs):
+        paragraphs = work_paragraphs[work_name]
         # 2. Sort by index within the work
         paragraphs.sort(key=lambda t: t[0])
 
         # 3. Filter paragraphs where all features are 0.0 (too-short text)
-        valid = [
-            (idx, feats)
-            for idx, feats in paragraphs
-            if not all(v == 0.0 for v in feats)
-        ]
+        valid = [(idx, feats) for idx, feats in paragraphs if not all(v == 0.0 for v in feats)]
 
         n = len(valid)
 
-        if n < 5:
+        if n < min_paragraphs:
             print(
-                f"WARNING: '{work_name}' has only {n} valid paragraphs (< 5), skipping.",
+                f"WARNING: '{work_name}' has only {n} valid paragraphs "
+                f"(< {min_paragraphs}), skipping.",
                 file=sys.stderr,
             )
             continue
@@ -151,8 +164,7 @@ def compute_pacing_curves(
         curves_out: dict[str, list[tuple[float, float]]] = {}
         for feat_name in _FEATURE_NAMES:
             curves_out[feat_name] = [
-                (float(pos), float(val))
-                for pos, val in zip(positions, smoothed[feat_name])
+                (float(pos), float(val)) for pos, val in zip(positions, smoothed[feat_name])
             ]
 
         velocity_out: dict[str, list[tuple[float, float]]] = {}
@@ -179,6 +191,7 @@ def compute_pacing_curves(
 # ---------------------------------------------------------------------------
 # Corpus summary
 # ---------------------------------------------------------------------------
+
 
 def summarize_curves(curves: dict[str, dict]) -> dict:
     """Compute corpus-level summary statistics for each pacing feature.

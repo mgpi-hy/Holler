@@ -106,11 +106,11 @@ impl Harness {
         let temperatures = loom_temperature_sweep(request.temperature, n);
         let mut join_set = JoinSet::new();
 
-        for i in 0..n {
+        for (i, temperature) in temperatures.into_iter().enumerate() {
             let client = Arc::clone(&self.client);
             let semaphore = Arc::clone(&self.concurrency_limit);
             let mut req = request.clone();
-            req.temperature = temperatures[i];
+            req.temperature = temperature;
             let ctx = CallContext {
                 stage: context.stage.clone(),
                 module: format!("{}[{}]", context.module, i),

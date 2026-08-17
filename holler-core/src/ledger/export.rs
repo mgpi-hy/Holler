@@ -30,10 +30,10 @@ impl Ledger {
         let mut texts = Vec::new();
 
         for id in &ids {
-            if let Some(record) = self.get_paragraph(id).await? {
-                if let Some(text) = record.current_text() {
-                    texts.push(text.to_string());
-                }
+            if let Some(record) = self.get_paragraph(id).await?
+                && let Some(text) = record.current_text()
+            {
+                texts.push(text.to_string());
             }
         }
 
@@ -52,10 +52,10 @@ impl Ledger {
 
         let mut paragraphs = Vec::new();
         for id in slice {
-            if let Some(record) = self.get_paragraph(id).await? {
-                if let Some(para) = record.to_paragraph() {
-                    paragraphs.push(para);
-                }
+            if let Some(record) = self.get_paragraph(id).await?
+                && let Some(para) = record.to_paragraph()
+            {
+                paragraphs.push(para);
             }
         }
         Ok(paragraphs)

@@ -3,18 +3,13 @@ use std::collections::HashMap;
 
 use super::{CharacterId, MotifId, SceneId, ThreadId};
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub enum DesireType {
+    #[default]
     Acquisition, // I want the thing
-    Relief,      // I want the pain to stop
-    Knowledge,   // I want to understand
-    Being,       // I want to exist / be recognized
-}
-
-impl Default for DesireType {
-    fn default() -> Self {
-        DesireType::Acquisition
-    }
+    Relief,    // I want the pain to stop
+    Knowledge, // I want to understand
+    Being,     // I want to exist / be recognized
 }
 
 impl DesireType {
@@ -27,45 +22,35 @@ impl DesireType {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum CharacterRole {
     Protagonist,
     Antagonist,
     ImpactCharacter,
     Relational,
+    #[default]
     Ambient,
     /// A character whose parallel situation illuminates the protagonist's
     /// misbelief by diverging from it in a specific, observable way.
     Foil,
 }
 
-impl Default for CharacterRole {
-    fn default() -> Self {
-        CharacterRole::Ambient
-    }
-}
-
 /// Causal connector between consecutive scenes. Parker/Stone rule: only
 /// "but" (reversal) or "therefore" (consequence) is valid. "And then" is
 /// rejected. Braided plots use Scene.cross_cuts_to rather than a
 /// connector variant.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum CausalConnector {
+    #[default]
     Therefore, // the predecessor's disaster produces this scene's goal
-    But,       // this scene reverses or complicates the predecessor
-}
-
-impl Default for CausalConnector {
-    fn default() -> Self {
-        CausalConnector::Therefore
-    }
+    But, // this scene reverses or complicates the predecessor
 }
 
 /// Structural role a scene plays in the story's causal spine.
 /// Follows Coyne's Five Commandments (Inciting, Complication, Crisis,
 /// Climax, Resolution) with Midpoint added between Complication and
 /// Crisis as the flaw-disaster turning point.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum SceneRole {
     Inciting,
     Complication,
@@ -79,13 +64,8 @@ pub enum SceneRole {
     /// Downstream validators treat this as "outliner failed to assign a
     /// role" and flag it. Distinct from Ambient (setup/connective scenes
     /// explicitly assigned by the outliner).
+    #[default]
     Unassigned,
-}
-
-impl Default for SceneRole {
-    fn default() -> Self {
-        SceneRole::Unassigned
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -107,16 +87,11 @@ pub enum BeatType {
     Dissolution,
 }
 
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize, Default)]
 pub enum BeatLayer {
+    #[default]
     Surface,
     Epistemic,
-}
-
-impl Default for BeatLayer {
-    fn default() -> Self {
-        BeatLayer::Surface
-    }
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -410,10 +385,10 @@ impl StoryFacts {
     /// Record a fact; existing key with different value is RETURNED in Err so
     /// caller can flag a contradiction for the editor to surface.
     pub fn record(&mut self, key: &str, value: FactValue) -> Result<(), FactValue> {
-        if let Some(existing) = self.facts.get(key) {
-            if existing != &value {
-                return Err(existing.clone());
-            }
+        if let Some(existing) = self.facts.get(key)
+            && existing != &value
+        {
+            return Err(existing.clone());
         }
         self.facts.insert(key.to_string(), value);
         Ok(())

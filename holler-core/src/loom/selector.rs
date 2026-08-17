@@ -78,10 +78,10 @@ pub(crate) fn parse_selection(text: &str, num_candidates: usize) -> Result<Selec
 
     // Try to find JSON embedded in surrounding text
     warn!("strict JSON parse failed for selection, attempting embedded extraction");
-    if let Some(json_str) = crate::json_utils::extract_json_object(text) {
-        if let Some(sel) = try_parse_json(json_str, num_candidates) {
-            return Ok(sel);
-        }
+    if let Some(json_str) = crate::json_utils::extract_json_object(text)
+        && let Some(sel) = try_parse_json(json_str, num_candidates)
+    {
+        return Ok(sel);
     }
 
     Err(HollerError::Pipeline(format!(

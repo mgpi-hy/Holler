@@ -32,13 +32,25 @@ impl Revisor {
         // Load paragraph record to get scene_id
         let record = match ledger.get_paragraph(paragraph_id).await {
             Ok(Some(r)) => r,
-            _ => return (Scene::default(), crate::types::StoryMetadata::default(), None),
+            _ => {
+                return (
+                    Scene::default(),
+                    crate::types::StoryMetadata::default(),
+                    None,
+                );
+            }
         };
 
         // Load story map
         let story_map: StoryMap = match ledger.load_story_map().await {
             Ok(Some(sm)) => sm,
-            _ => return (Scene::default(), crate::types::StoryMetadata::default(), None),
+            _ => {
+                return (
+                    Scene::default(),
+                    crate::types::StoryMetadata::default(),
+                    None,
+                );
+            }
         };
 
         // Find matching scene
@@ -80,12 +92,17 @@ impl Revisor {
             }
         };
 
-        let (scene, metadata, scaffold) =
-            self.scaffold_context_for(paragraph_id, ledger).await;
+        let (scene, metadata, scaffold) = self.scaffold_context_for(paragraph_id, ledger).await;
 
         let n_candidates = config.candidates as usize;
-        let request =
-            build_revision_request(&text, &register, config, &scene, &metadata, scaffold.as_ref());
+        let request = build_revision_request(
+            &text,
+            &register,
+            config,
+            &scene,
+            &metadata,
+            scaffold.as_ref(),
+        );
         let selection_context =
             build_selection_context(&text, &register, paragraph_position, total_paragraphs);
         let call_context = CallContext {
@@ -93,7 +110,11 @@ impl Revisor {
             module: format!("revise[{}]", paragraph_id),
         };
 
-        let responses = self.loom.harness().complete_n(&request, n_candidates, &call_context).await?;
+        let responses = self
+            .loom
+            .harness()
+            .complete_n(&request, n_candidates, &call_context)
+            .await?;
         let mut candidates = vec![text.clone()]; // original is candidate 0
         candidates.extend(responses.iter().map(|r| r.text.clone()));
 
@@ -144,12 +165,15 @@ impl Revisor {
                 .update_paragraph(&candidate_set.paragraph_id, revised_text, version_source)
                 .await?;
 
-            let record = ledger.get_paragraph(&candidate_set.paragraph_id).await?.ok_or_else(|| {
-                HollerError::Pipeline(format!(
-                    "paragraph disappeared after update: {}",
-                    candidate_set.paragraph_id
-                ))
-            })?;
+            let record = ledger
+                .get_paragraph(&candidate_set.paragraph_id)
+                .await?
+                .ok_or_else(|| {
+                    HollerError::Pipeline(format!(
+                        "paragraph disappeared after update: {}",
+                        candidate_set.paragraph_id
+                    ))
+                })?;
 
             info!(
                 paragraph = %candidate_set.paragraph_id,
@@ -201,11 +225,17 @@ impl Revisor {
 
         let n_candidates = config.candidates as usize;
 
-        let (scene, metadata, scaffold) =
-            self.scaffold_context_for(paragraph_id, ledger).await;
+        let (scene, metadata, scaffold) = self.scaffold_context_for(paragraph_id, ledger).await;
 
         // Build the revision request targeting the LoRA adapter
-        let request = build_revision_request(&text, &register, config, &scene, &metadata, scaffold.as_ref());
+        let request = build_revision_request(
+            &text,
+            &register,
+            config,
+            &scene,
+            &metadata,
+            scaffold.as_ref(),
+        );
 
         let selection_context =
             build_selection_context(&text, &register, paragraph_position, total_paragraphs);

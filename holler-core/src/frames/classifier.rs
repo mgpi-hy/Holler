@@ -226,21 +226,21 @@ pub async fn classify_pitch(
         0.5
     }
     fn default_fallback() -> String {
-            "action_procedural".to_string()
+        "action_procedural".to_string()
     }
 
     let raw: Raw = serde_json::from_str(json_text).map_err(|e| {
         HollerError::Pipeline(format!("classifier JSON parse failed: {e}; text: {text}"))
     })?;
 
-    let primary = FrameId::from_str(&raw.primary_frame).unwrap_or_else(|| {
+    let primary = FrameId::parse(&raw.primary_frame).unwrap_or_else(|| {
         warn!(
             value = %raw.primary_frame,
             "unknown primary_frame value from classifier, defaulting to BebopRatfic"
         );
         FrameId::BebopRatfic
     });
-    let fallback = FrameId::from_str(&raw.fallback_frame).unwrap_or(FrameId::BebopRatfic);
+    let fallback = FrameId::parse(&raw.fallback_frame).unwrap_or(FrameId::BebopRatfic);
 
     let decision = FrameDecision {
         primary_frame: primary,
@@ -353,12 +353,9 @@ mod tests {
 
     #[test]
     fn from_str_canonical_names() {
-        assert_eq!(
-            FrameId::from_str("bebop_ratfic"),
-            Some(FrameId::BebopRatfic)
-        );
-        assert_eq!(FrameId::from_str("sci_fi"), Some(FrameId::SciFi));
-        assert_eq!(FrameId::from_str("nonsense"), None);
+        assert_eq!(FrameId::parse("bebop_ratfic"), Some(FrameId::BebopRatfic));
+        assert_eq!(FrameId::parse("sci_fi"), Some(FrameId::SciFi));
+        assert_eq!(FrameId::parse("nonsense"), None);
     }
 
     #[test]

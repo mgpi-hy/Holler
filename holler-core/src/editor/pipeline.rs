@@ -85,8 +85,12 @@ impl EditorPipeline {
         // the story map has no plot_scaffold (pre-rework runs).
         // Frame-specific climax_mode is threaded in by the orchestrator
         // layer; the pipeline defaults to PhysicalAction (Bebop) here.
-        let coherence_fut =
-            run_plot_coherence(ledger, Arc::clone(&self.harness), &ending_model, ClimaxMode::PhysicalAction);
+        let coherence_fut = run_plot_coherence(
+            ledger,
+            Arc::clone(&self.harness),
+            &ending_model,
+            ClimaxMode::PhysicalAction,
+        );
 
         let (readers_res, artifacts_res, lexical_res, ending_res, coherence_res) = tokio::join!(
             readers_fut,
@@ -119,7 +123,10 @@ impl EditorPipeline {
 
         match lexical_res {
             Ok(fb) => {
-                info!(issues = fb.structural_issues.len(), "lexical audit complete");
+                info!(
+                    issues = fb.structural_issues.len(),
+                    "lexical audit complete"
+                );
                 feedbacks.push(fb);
             }
             Err(e) => warn!(error = %e, "lexical audit failed; continuing"),

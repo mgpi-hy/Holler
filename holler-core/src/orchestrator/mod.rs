@@ -96,7 +96,7 @@ impl Orchestrator {
             ledger,
             config,
             state,
-            recovery: RecoveryState::default(),
+            recovery: Self::load_recovery_from(&project_dir)?,
             project_dir,
         })
     }
@@ -226,9 +226,43 @@ impl Orchestrator {
         self.recovery.record_failure(id, error, max_retries)
     }
 
+    /// Record and durably checkpoint a failure before returning control.
+    pub async fn record_failure_and_save(
+        &mut self,
+        id: &ParagraphId,
+        error: &str,
+        max_retries: u32,
+    ) -> Result<bool, HollerError> {
+        let skipped = self.record_failure(id, error, max_retries);
+        self.save_state().await?;
+        Ok(skipped)
+    }
+
     /// Record a chunk success.
     pub fn record_success(&mut self, id: &ParagraphId) {
         self.recovery.record_success(id);
+    }
+
+    /// Reconcile paragraph records written before an interrupted state checkpoint.
+    /// Returns the number of ledger paragraphs added to pipeline state.
+    pub async fn reconcile_chunks_from_ledger(&mut self) -> Result<usize, HollerError> {
+        let ids = self.ledger.paragraph_ids_in_order().await?;
+        let mut added = 0;
+        for id in ids {
+            if self.state.chunk_states.contains_key(&id) {
+                continue;
+            }
+            if let Some(record) = self.ledger.get_paragraph(&id).await? {
+                self.state
+                    .chunk_states
+                    .insert(id, infer_chunk_state(&record));
+                added += 1;
+            }
+        }
+        if added > 0 {
+            self.save_state().await?;
+        }
+        Ok(added)
     }
 
     /// Whether a chunk has been skipped due to repeated failures.

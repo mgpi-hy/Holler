@@ -60,7 +60,11 @@ pub struct LoraClient {
 impl LoraClient {
     pub fn new(api_key: String) -> Self {
         Self {
-            http: Client::new(),
+            http: Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(600))
+                .build()
+                .expect("valid HTTP client configuration"),
             api_key,
             base_url: "https://api.together.xyz".to_string(),
         }
@@ -111,6 +115,8 @@ impl LoraClient {
 
         let no_redirect = reqwest::Client::builder()
             .redirect(reqwest::redirect::Policy::none())
+            .connect_timeout(std::time::Duration::from_secs(10))
+            .timeout(std::time::Duration::from_secs(600))
             .build()?;
 
         let body = serde_json::json!({

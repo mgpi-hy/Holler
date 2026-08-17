@@ -11,54 +11,84 @@ Outputs registers_v2.json in RegisterDiscoveryMap format for holler-synth.
 """
 
 import json
-import sys
-import numpy as np
+from collections import Counter, defaultdict
 from pathlib import Path
-from collections import defaultdict, Counter
-from sklearn.preprocessing import StandardScaler
+
+import numpy as np
 from sklearn.cluster import KMeans
+from sklearn.preprocessing import StandardScaler
 
 SCRIPT_DIR = Path(__file__).parent
 PROJECT_DIR = SCRIPT_DIR.parent
 
 # Register targets
 REGISTER_TARGETS = {
-    'spare': 800,
-    'complex': 800,
-    'exclamatory': 800,  # only 901 available, will get ~800 after filtering
-    'dialogue': 788,     # all available
-    'rhythmic': 800,
+    "spare": 800,
+    "complex": 800,
+    "exclamatory": 800,  # only 901 available, will get ~800 after filtering
+    "dialogue": 788,  # all available
+    "rhythmic": 800,
 }
 
 # KMeans cluster -> register name mapping (from K=6 analysis)
-CLUSTER_TO_REGISTER = {0: 'spare', 1: 'complex', 2: 'exclamatory', 3: 'outlier', 4: 'dialogue', 5: 'rhythmic'}
+CLUSTER_TO_REGISTER = {
+    0: "spare",
+    1: "complex",
+    2: "exclamatory",
+    3: "outlier",
+    4: "dialogue",
+    5: "rhythmic",
+}
 
 # LoRA configs per register
 LORA_CONFIGS = {
-    'spare':       {'base_model': 'Qwen/Qwen3.5-27B', 'rank': 32, 'alpha': 64, 'epochs': 3, 'lr': 0.0002},
-    'complex':     {'base_model': 'Qwen/Qwen3.5-27B', 'rank': 32, 'alpha': 64, 'epochs': 3, 'lr': 0.0001},
-    'exclamatory': {'base_model': 'Qwen/Qwen3.5-27B', 'rank': 32, 'alpha': 64, 'epochs': 3, 'lr': 0.0002},
-    'dialogue':    {'base_model': 'Qwen/Qwen3.5-27B', 'rank': 32, 'alpha': 64, 'epochs': 3, 'lr': 0.0002},
-    'rhythmic':    {'base_model': 'Qwen/Qwen3.5-27B', 'rank': 32, 'alpha': 64, 'epochs': 3, 'lr': 0.00015},
+    "spare": {"base_model": "Qwen/Qwen3.5-27B", "rank": 32, "alpha": 64, "epochs": 3, "lr": 0.0002},
+    "complex": {
+        "base_model": "Qwen/Qwen3.5-27B",
+        "rank": 32,
+        "alpha": 64,
+        "epochs": 3,
+        "lr": 0.0001,
+    },
+    "exclamatory": {
+        "base_model": "Qwen/Qwen3.5-27B",
+        "rank": 32,
+        "alpha": 64,
+        "epochs": 3,
+        "lr": 0.0002,
+    },
+    "dialogue": {
+        "base_model": "Qwen/Qwen3.5-27B",
+        "rank": 32,
+        "alpha": 64,
+        "epochs": 3,
+        "lr": 0.0002,
+    },
+    "rhythmic": {
+        "base_model": "Qwen/Qwen3.5-27B",
+        "rank": 32,
+        "alpha": 64,
+        "epochs": 3,
+        "lr": 0.00015,
+    },
 }
 
 
 def load_data():
-    with open(PROJECT_DIR / 'stylometry_v2_output.json', encoding='utf-8') as f:
+    with open(PROJECT_DIR / "stylometry_v2_output.json", encoding="utf-8") as f:
         styl_data = json.load(f)
-    with open(PROJECT_DIR / 'corpus_v2_export.json', encoding='utf-8') as f:
+    with open(PROJECT_DIR / "corpus_v2_export.json", encoding="utf-8") as f:
         corpus = json.load(f)
-    with open(PROJECT_DIR / 'clustering_v2_output/cluster_assignments.json', encoding='utf-8') as f:
+    with open(PROJECT_DIR / "clustering_v2_output/cluster_assignments.json", encoding="utf-8") as f:
         sem_assignments = json.load(f)
     return styl_data, corpus, sem_assignments
 
 
 def build_kmeans(styl_data, corpus):
     """Rebuild the K=6 KMeans from the analysis."""
-    feat_names = styl_data[0]['feature_names']
-    feats = np.array([s['features'] for s in styl_data])
-    ids = [s['id'] for s in styl_data]
-    texts = {p['id']: p['text'] for p in corpus}
+    feats = np.array([s["features"] for s in styl_data])
+    ids = [s["id"] for s in styl_data]
+    texts = {p["id"]: p["text"] for p in corpus}
 
     style_idx = [1, 3, 5, 7, 13, 14, 15, 16, 18, 22, 24, 25]
     dialogue_idx = [0, 20, 21]
@@ -74,7 +104,7 @@ def build_kmeans(styl_data, corpus):
 
 
 def get_author(pid):
-    return '_'.join(pid.split('_')[:-2])
+    return "_".join(pid.split("_")[:-2])
 
 
 def sample_register(register_name, target_n, para_ids, texts, scaled, km, cluster_idx, sem_map):
@@ -84,30 +114,32 @@ def sample_register(register_name, target_n, para_ids, texts, scaled, km, cluste
     centroid = centroids[cluster_idx]
 
     # Length filter: dialogue and exclamatory naturally have short paragraphs
-    min_words = 15 if register_name in ('dialogue', 'exclamatory') else 30
+    min_words = 15 if register_name in ("dialogue", "exclamatory") else 30
     max_words = 250
 
     # Get paragraph data
     candidates = []
     for pid in para_ids:
-        text = texts.get(pid, '')
+        text = texts.get(pid, "")
         word_count = len(text.split())
         if word_count < min_words or word_count > max_words:
             continue
         candidates.append(pid)
 
-    print(f'  After length filter: {len(candidates)} (dropped {len(para_ids) - len(candidates)})')
+    print(f"  After length filter: {len(candidates)} (dropped {len(para_ids) - len(candidates)})")
 
     if len(candidates) <= target_n:
-        print(f'  Using all {len(candidates)} candidates (fewer than target {target_n})')
+        print(f"  Using all {len(candidates)} candidates (fewer than target {target_n})")
         return candidates
 
-    # Compute distance to centroid for each candidate
-    id_to_idx = {pid: i for i, pid in enumerate([s for s in texts.keys()])}
-    # Actually rebuild from the full ids list
-    all_ids = list(texts.keys())
+    # Compute distance to centroid for each candidate.
     id_to_global_idx = {}
-    for i, s in enumerate([d['id'] for d in json.load(open(PROJECT_DIR / 'stylometry_v2_output.json', encoding='utf-8'))]):
+    for i, s in enumerate(
+        [
+            d["id"]
+            for d in json.load(open(PROJECT_DIR / "stylometry_v2_output.json", encoding="utf-8"))
+        ]
+    ):
         id_to_global_idx[s] = i
 
     distances = {}
@@ -150,7 +182,7 @@ def sample_register(register_name, target_n, para_ids, texts, scaled, km, cluste
             break
 
         author = get_author(pid)
-        sem = sem_map.get(pid, '?')
+        sem = sem_map.get(pid, "?")
 
         # Check author cap
         if author_selected[author] >= author_targets.get(author, floor) * 1.2:
@@ -176,11 +208,11 @@ def sample_register(register_name, target_n, para_ids, texts, scaled, km, cluste
 
 
 def main():
-    print('Loading data...')
+    print("Loading data...")
     styl_data, corpus, sem_assignments = load_data()
-    sem_map = {a['paragraph_id']: a['semantic_cluster'] for a in sem_assignments}
+    sem_map = {a["paragraph_id"]: a["semantic_cluster"] for a in sem_assignments}
 
-    print('Building KMeans...')
+    print("Building KMeans...")
     ids, texts, labels, scaled, km = build_kmeans(styl_data, corpus)
 
     # Group paragraph IDs by register
@@ -188,19 +220,19 @@ def main():
     for i, pid in enumerate(ids):
         cluster = labels[i]
         reg_name = CLUSTER_TO_REGISTER.get(cluster)
-        if reg_name and reg_name != 'outlier':
+        if reg_name and reg_name != "outlier":
             register_ids[reg_name].append(pid)
 
     # Sample each register
     registers = []
     total_sampled = 0
 
-    for reg_name in ['spare', 'complex', 'exclamatory', 'dialogue', 'rhythmic']:
+    for reg_name in ["spare", "complex", "exclamatory", "dialogue", "rhythmic"]:
         target = REGISTER_TARGETS[reg_name]
         cluster_idx = [k for k, v in CLUSTER_TO_REGISTER.items() if v == reg_name][0]
         all_para_ids = register_ids[reg_name]
 
-        print(f'\n=== {reg_name} (target={target}, available={len(all_para_ids)}) ===')
+        print(f"\n=== {reg_name} (target={target}, available={len(all_para_ids)}) ===")
 
         sampled = sample_register(
             reg_name, target, all_para_ids, texts, scaled, km, cluster_idx, sem_map
@@ -208,34 +240,38 @@ def main():
 
         # Report
         authors = Counter(get_author(pid) for pid in sampled)
-        sems = Counter(sem_map.get(pid, '?') for pid in sampled)
-        print(f'  Sampled: {len(sampled)}')
-        print(f'  Authors: {dict(sorted(authors.items(), key=lambda x: -x[1]))}')
-        print(f'  Semantic clusters: {len(sems)} unique, largest={sems.most_common(1)[0][1]} ({sems.most_common(1)[0][1]/len(sampled)*100:.0f}%)')
+        sems = Counter(sem_map.get(pid, "?") for pid in sampled)
+        print(f"  Sampled: {len(sampled)}")
+        print(f"  Authors: {dict(sorted(authors.items(), key=lambda x: -x[1]))}")
+        print(
+            f"  Semantic clusters: {len(sems)} unique, largest={sems.most_common(1)[0][1]} ({sems.most_common(1)[0][1] / len(sampled) * 100:.0f}%)"
+        )
 
         config = LORA_CONFIGS[reg_name]
-        registers.append({
-            'id': f'reg-{reg_name}',
-            'name': reg_name,
-            'description': f'{reg_name} register, {len(sampled)} paragraphs, centroid-weighted stratified sample',
-            'base_model': config['base_model'],
-            'lora_rank': config['rank'],
-            'lora_alpha': config['alpha'],
-            'epochs': config['epochs'],
-            'learning_rate': config['lr'],
-            'paragraph_ids': sampled,
-        })
+        registers.append(
+            {
+                "id": f"reg-{reg_name}",
+                "name": reg_name,
+                "description": f"{reg_name} register, {len(sampled)} paragraphs, centroid-weighted stratified sample",
+                "base_model": config["base_model"],
+                "lora_rank": config["rank"],
+                "lora_alpha": config["alpha"],
+                "epochs": config["epochs"],
+                "learning_rate": config["lr"],
+                "paragraph_ids": sampled,
+            }
+        )
         total_sampled += len(sampled)
 
     # Write registers file
-    output_path = PROJECT_DIR / 'registers_v2.json'
-    with open(output_path, 'w', encoding='utf-8') as f:
-        json.dump({'registers': registers}, f, indent=2)
+    output_path = PROJECT_DIR / "registers_v2.json"
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump({"registers": registers}, f, indent=2)
 
-    print(f'\n=== Done ===')
-    print(f'Total sampled: {total_sampled}')
-    print(f'Written to: {output_path}')
+    print("\n=== Done ===")
+    print(f"Total sampled: {total_sampled}")
+    print(f"Written to: {output_path}")
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     main()

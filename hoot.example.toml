@@ -1,0 +1,139 @@
+schema_version = 1
+
+# This is a topological order. Omit a stage only when its declared input is a
+# separately verified, prebuilt artifact.
+stages = [
+  "corpus-export",
+  "split",
+  "stylometry",
+  "embedding",
+  "clustering",
+  "pacing",
+  "beats",
+  "mirror-prepare",
+  "mirror-generate",
+  "mirror-validate",
+  "mirror-assemble",
+  "lora-train",
+  "validate",
+  "runtime-bundle",
+]
+
+# Copy this file to hoot.toml. Every path is resolved beneath this workspace;
+# outputs cannot target the protected corpus-acquisition files.
+[workspace]
+root = "."
+run_dir = ".hoot/runs/voice-v1"
+
+[models]
+embedding_id = "sentence-transformers/all-MiniLM-L6-v2"
+embedding_revision = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+synthesis_model = "claude-opus-4-1-20250805"
+beat_model = "claude-opus-4-1-20250805"
+training_model = "Qwen/Qwen3.5-27B"
+
+[registers]
+minimum_examples = 10
+
+[training]
+base_model = "Qwen/Qwen3.5-27B"
+minimum_examples_per_register = 10
+rank = 32
+alpha = 64
+epochs = 3
+learning_rate = 0.0002
+dataset_manifest = ".hoot/runs/voice-v1/datasets/manifest.json"
+
+# All cost/external-state boundaries are closed by default. Training also
+# requires the separate `hoot train --run ... --submit` command.
+[external]
+synthesis = false
+submit_training = false
+deploy = false
+paid_validation = false
+
+[stage.corpus-export]
+command = ["cargo", "run", "--release", "-p", "holler-corpus", "--", "export-bundle", ".hoot/runs/voice-v1/artifacts/corpus-export.json", ".hoot/runs/voice-v1/artifacts/corpus-manifest.jsonl", "--corpus-dir", "corpus"]
+inputs = ["corpus"]
+outputs = [".hoot/runs/voice-v1/artifacts/corpus-export.json", ".hoot/runs/voice-v1/artifacts/corpus-manifest.jsonl"]
+timeout_seconds = 1800
+
+[stage.split]
+command = ["{python}", "-m", "holler_ml.training", "split", ".hoot/runs/voice-v1/artifacts/corpus-manifest.jsonl", ".hoot/runs/voice-v1/artifacts/split-manifest.jsonl"]
+inputs = [".hoot/runs/voice-v1/artifacts/corpus-manifest.jsonl"]
+outputs = [".hoot/runs/voice-v1/artifacts/split-manifest.jsonl"]
+timeout_seconds = 1800
+
+[stage.stylometry]
+command = ["{python}", "-m", "holler_ml.stylometry", "analyze", ".hoot/runs/voice-v1/artifacts/corpus-export.json", ".hoot/runs/voice-v1/artifacts/stylometry.json"]
+inputs = [".hoot/runs/voice-v1/artifacts/corpus-export.json", ".hoot/runs/voice-v1/artifacts/split-manifest.jsonl"]
+outputs = [".hoot/runs/voice-v1/artifacts/stylometry.json"]
+timeout_seconds = 7200
+
+[stage.embedding]
+command = ["{python}", "-m", "holler_ml.embedding", ".hoot/runs/voice-v1/artifacts/corpus-export.json", ".hoot/runs/voice-v1/artifacts/embeddings", "--offline"]
+inputs = [".hoot/runs/voice-v1/artifacts/corpus-export.json", ".hoot/runs/voice-v1/artifacts/split-manifest.jsonl", "models/embedding/manifest.toml"]
+outputs = [".hoot/runs/voice-v1/artifacts/embeddings/embeddings.npy", ".hoot/runs/voice-v1/artifacts/embeddings/ids.json", ".hoot/runs/voice-v1/artifacts/embeddings/manifest.json"]
+timeout_seconds = 7200
+
+[stage.clustering]
+command = ["{python}", "-m", "holler_ml.clustering", "run", ".hoot/runs/voice-v1/artifacts/stylometry.json", ".hoot/runs/voice-v1/artifacts/embeddings", ".hoot/runs/voice-v1/artifacts/clustering", "--split-manifest", ".hoot/runs/voice-v1/artifacts/split-manifest.jsonl", "--min-train-per-register", "10", "--min-validation-per-register", "1", "--min-test-per-register", "1", "--paragraph-texts", ".hoot/runs/voice-v1/artifacts/corpus-export.json"]
+inputs = [".hoot/runs/voice-v1/artifacts/split-manifest.jsonl", ".hoot/runs/voice-v1/artifacts/stylometry.json", ".hoot/runs/voice-v1/artifacts/embeddings/embeddings.npy", ".hoot/runs/voice-v1/artifacts/embeddings/ids.json", ".hoot/runs/voice-v1/artifacts/embeddings/manifest.json"]
+outputs = [".hoot/runs/voice-v1/artifacts/clustering/registers.json", ".hoot/runs/voice-v1/artifacts/clustering/register_profiles.ron", ".hoot/runs/voice-v1/artifacts/clustering/manifest.json"]
+timeout_seconds = 7200
+
+[stage.pacing]
+command = ["{python}", "-m", "holler_ml.pacing", "run", ".hoot/runs/voice-v1/artifacts/stylometry.json", ".hoot/runs/voice-v1/artifacts/pacing"]
+inputs = [".hoot/runs/voice-v1/artifacts/split-manifest.jsonl", ".hoot/runs/voice-v1/artifacts/stylometry.json"]
+# Individual runtime PacingProfile JSON paths are enumerated in manifest.json.
+outputs = [".hoot/runs/voice-v1/artifacts/pacing/pacing_clusters.json", ".hoot/runs/voice-v1/artifacts/pacing/manifest.json"]
+timeout_seconds = 3600
+
+[stage.beats]
+command = ["{python}", "-m", "holler_ml.beats", "run", ".hoot/runs/voice-v1/artifacts/corpus-export.json", ".hoot/runs/voice-v1/artifacts/beats", "--model", "claude-opus-4-1-20250805"]
+inputs = [".hoot/runs/voice-v1/artifacts/corpus-export.json", ".hoot/runs/voice-v1/artifacts/split-manifest.jsonl"]
+# Individual runtime BeatTemplate JSON paths are enumerated in manifest.json.
+outputs = [".hoot/runs/voice-v1/artifacts/beats/beat_analysis.json", ".hoot/runs/voice-v1/artifacts/beats/manifest.json"]
+timeout_seconds = 21600
+
+[stage.mirror-prepare]
+command = ["cargo", "run", "--release", "-p", "holler-synth", "--", "prepare", "--run", ".hoot/runs/voice-v1"]
+inputs = [".hoot/runs/voice-v1/artifacts/corpus-export.json", ".hoot/runs/voice-v1/artifacts/split-manifest.jsonl", ".hoot/runs/voice-v1/artifacts/clustering/manifest.json", ".hoot/runs/voice-v1/artifacts/pacing/manifest.json", ".hoot/runs/voice-v1/artifacts/beats/manifest.json"]
+outputs = [".hoot/runs/voice-v1/mirrors/source-manifest.jsonl", ".hoot/runs/voice-v1/mirrors/run-manifest.json"]
+timeout_seconds = 1800
+
+[stage.mirror-generate]
+command = ["cargo", "run", "--release", "-p", "holler-synth", "--", "generate", "--run", ".hoot/runs/voice-v1", "--resume"]
+inputs = [".hoot/runs/voice-v1/mirrors/source-manifest.jsonl", ".hoot/runs/voice-v1/mirrors/run-manifest.json", "holler-synth/prompts/content_mirror_v1.txt", "holler-synth/prompts/drafter_render_v1.txt"]
+outputs = [".hoot/runs/voice-v1/mirrors/pairs", ".hoot/runs/voice-v1/mirrors/generation-manifest.json"]
+timeout_seconds = 86400
+
+[stage.mirror-validate]
+command = ["{python}", "-m", "holler_ml.training", "validate", "--run", ".hoot/runs/voice-v1", "--strict"]
+inputs = [".hoot/runs/voice-v1/mirrors/pairs", ".hoot/runs/voice-v1/mirrors/generation-manifest.json", "models/embedding/manifest.toml"]
+outputs = [".hoot/runs/voice-v1/mirrors/quality-manifest.json"]
+timeout_seconds = 7200
+
+[stage.mirror-assemble]
+command = ["{python}", "-m", "holler_ml.training", "assemble", "--run", ".hoot/runs/voice-v1"]
+inputs = [".hoot/runs/voice-v1/mirrors/quality-manifest.json", ".hoot/runs/voice-v1/artifacts/split-manifest.jsonl"]
+outputs = [".hoot/runs/voice-v1/datasets/manifest.json"]
+timeout_seconds = 1800
+
+[stage.lora-train]
+command = ["cargo", "run", "--release", "-p", "holler-lora", "--", "train-manifest", "--manifest", ".hoot/runs/voice-v1/datasets/manifest.json", "--registry", ".hoot/runs/voice-v1/adapters.ron"]
+inputs = [".hoot/runs/voice-v1/datasets/manifest.json"]
+outputs = [".hoot/runs/voice-v1/adapters.ron"]
+timeout_seconds = 86400
+
+[stage.validate]
+command = ["cargo", "run", "--release", "-p", "holler-validate", "--", "mirrors", "--run", ".hoot/runs/voice-v1"]
+inputs = [".hoot/runs/voice-v1/datasets/manifest.json", ".hoot/runs/voice-v1/adapters.ron"]
+outputs = [".hoot/runs/voice-v1/validation/report.json"]
+timeout_seconds = 21600
+
+[stage.runtime-bundle]
+command = ["cargo", "run", "--release", "-p", "holler-lora", "--", "export-runtime", "--run", ".hoot/runs/voice-v1", "--output", ".hoot/runs/voice-v1/runtime-bundle"]
+inputs = [".hoot/runs/voice-v1/validation/report.json", ".hoot/runs/voice-v1/adapters.ron", ".hoot/runs/voice-v1/artifacts/clustering/register_profiles.ron", ".hoot/runs/voice-v1/artifacts/pacing/pacing_profiles.ron", ".hoot/runs/voice-v1/artifacts/beats/beat_templates.ron"]
+outputs = [".hoot/runs/voice-v1/runtime-bundle/bundle-manifest.json"]
+timeout_seconds = 1800

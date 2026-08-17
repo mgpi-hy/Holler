@@ -1,0 +1,5 @@
+Extract a content-only representation of the focal paragraph.
+
+Preserve facts, actions, point of view, tense, named entities, numerals, exact dialogue, sensory details, and approximate length. Context is supplied only to resolve references; do not extract unrelated events from it. Do not identify or imitate the author, title, literary register, or wording. Return only one JSON object matching this shape:
+
+{"point_of_view":"...","tense":"...","facts":["..."],"actions":["..."],"entities":["..."],"dialogue":["..."],"numerals":["..."],"sensory_details":["..."],"approximate_word_count":0}

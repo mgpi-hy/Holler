@@ -83,6 +83,12 @@ impl RevisionPipeline {
     pub async fn execute(&self, orchestrator: &mut Orchestrator) -> Result<(), HollerError> {
         use super::revisor::CandidateSet;
 
+        if self.config.coherency_check_interval == 0 {
+            return Err(HollerError::Pipeline(
+                "revision coherency_check_interval must be greater than zero".to_string(),
+            ));
+        }
+
         let all_ids = orchestrator.ledger().paragraph_ids_in_order().await?;
         let total = all_ids.len();
 
@@ -91,16 +97,16 @@ impl RevisionPipeline {
         // Collect pending paragraphs
         let mut pending: Vec<(usize, ParagraphId)> = Vec::new();
         for (position, pid) in all_ids.iter().enumerate() {
-            if let Some(cs) = orchestrator.chunk_state(pid) {
-                if matches!(
+            if let Some(cs) = orchestrator.chunk_state(pid)
+                && matches!(
                     cs,
                     ChunkState::Revised { .. }
                         | ChunkState::ReRevised { .. }
                         | ChunkState::Final
                         | ChunkState::Disposable
-                ) {
-                    continue;
-                }
+                )
+            {
+                continue;
             }
             if orchestrator.is_skipped(pid) {
                 continue;
@@ -109,7 +115,10 @@ impl RevisionPipeline {
         }
 
         // === PHASE 1: Generate LoRA candidates in parallel ===
-        info!(pending = pending.len(), "phase 1: generating LoRA candidates in parallel");
+        info!(
+            pending = pending.len(),
+            "phase 1: generating LoRA candidates in parallel"
+        );
 
         let mut gen_handles = Vec::new();
         for (position, pid) in &pending {
@@ -121,26 +130,37 @@ impl RevisionPipeline {
 
             gen_handles.push(async move {
                 let mut attempts = 0u32;
-                loop {
-                    match revisor.generate_candidates(&pid, ledger, position, total).await {
-                        Ok(result) => break result,
+                let result = loop {
+                    match revisor
+                        .generate_candidates(&pid, ledger, position, total)
+                        .await
+                    {
+                        Ok(result) => break Ok(result),
                         Err(e) => {
                             attempts += 1;
                             if attempts > max_retries {
                                 warn!(paragraph = %pid, error = %e,
                                     "candidate generation failed after max retries");
-                                break None;
+                                break Err(e);
                             }
                             warn!(paragraph = %pid, error = %e, attempts,
                                 "candidate generation failed, retrying");
                         }
                     }
-                }
+                };
+                (pid, result)
             });
         }
 
         let gen_results = futures::future::join_all(gen_handles).await;
-        let candidate_sets: Vec<CandidateSet> = gen_results.into_iter().flatten().collect();
+        let mut candidate_sets: Vec<CandidateSet> = Vec::new();
+        let mut no_lora_ids: Vec<ParagraphId> = Vec::new();
+        for (pid, result) in gen_results {
+            match result? {
+                Some(candidates) => candidate_sets.push(candidates),
+                None => no_lora_ids.push(pid),
+            }
+        }
 
         info!(
             generated = candidate_sets.len(),
@@ -166,52 +186,49 @@ impl RevisionPipeline {
                 let revisor = &self.revisor;
                 let ledger = orchestrator.ledger();
                 sel_handles.push(async move {
-                    match revisor.select_candidate(cs, ledger).await {
-                        Ok(outcome) => (cs.paragraph_id.clone(), outcome),
-                        Err(e) => {
-                            warn!(paragraph = %cs.paragraph_id, error = %e,
-                                "selection failed, keeping original");
-                            (cs.paragraph_id.clone(), RevisionOutcome::KeptOriginal)
-                        }
-                    }
+                    revisor
+                        .select_candidate(cs, ledger)
+                        .await
+                        .map(|outcome| (cs.paragraph_id.clone(), outcome))
                 });
             }
 
             let batch_results = futures::future::join_all(sel_handles).await;
 
             // Apply results
-            for (pid, outcome) in &batch_results {
+            for result in batch_results {
+                let (pid, outcome) = result?;
                 match outcome {
                     RevisionOutcome::Revised { version } => {
-                        orchestrator.update_chunk(pid, ChunkState::Revised { version: *version })?;
-                        orchestrator.record_success(pid);
+                        orchestrator.update_chunk(&pid, ChunkState::Revised { version })?;
+                        orchestrator.record_success(&pid);
                         revised_count += 1;
                     }
                     RevisionOutcome::KeptOriginal => {
-                        orchestrator.update_chunk(pid, ChunkState::Revised { version: 1 })?;
-                        orchestrator.record_success(pid);
+                        orchestrator.update_chunk(&pid, ChunkState::Revised { version: 1 })?;
+                        orchestrator.record_success(&pid);
                         kept_count += 1;
                     }
                 }
             }
         }
 
-        // Mark paragraphs that had no LoRA config
-        for (_, pid) in &pending {
-            if orchestrator.chunk_state(pid).map_or(true, |cs| matches!(cs, ChunkState::Drafted)) {
-                orchestrator.update_chunk(pid, ChunkState::Revised { version: 1 })?;
-                orchestrator.record_success(pid);
-                kept_count += 1;
-            }
+        // Only paragraphs explicitly reported as having no LoRA are no-op revised.
+        // Backend failures above return an error and remain pending for resume.
+        for pid in &no_lora_ids {
+            orchestrator.update_chunk(pid, ChunkState::Revised { version: 1 })?;
+            orchestrator.record_success(pid);
+            kept_count += 1;
         }
 
         // Coherency checks
         let all_revised: Vec<ParagraphId> = pending.iter().map(|(_, pid)| pid.clone()).collect();
-        let mut block_index = 0;
-        for chunk in all_revised.chunks(self.config.coherency_check_interval) {
-            self.run_coherency_check(&chunk.to_vec(), orchestrator, block_index)
+        for (block_index, chunk) in all_revised
+            .chunks(self.config.coherency_check_interval)
+            .enumerate()
+        {
+            self.run_coherency_check(chunk, orchestrator, block_index)
                 .await?;
-            block_index += 1;
         }
 
         // Full-story coherency pass: catches duplication and repetition

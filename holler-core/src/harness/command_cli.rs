@@ -43,15 +43,16 @@ impl ModelClient for CommandCliClient {
         request: &CompletionRequest,
     ) -> Result<CompletionResponse, HollerError> {
         let prompt = self.build_prompt(request);
-        let mut child = tokio::process::Command::new(&self.command)
+        let mut command = tokio::process::Command::new(&self.command);
+        command
             .args(&self.args)
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
-            .spawn()
-            .map_err(|e| {
-                HollerError::Pipeline(format!("failed to spawn CLI '{}': {e}", self.command))
-            })?;
+            .kill_on_drop(true);
+        let mut child = command.spawn().map_err(|e| {
+            HollerError::Pipeline(format!("failed to spawn CLI '{}': {e}", self.command))
+        })?;
 
         if let Some(mut stdin) = child.stdin.take() {
             stdin.write_all(prompt.as_bytes()).await.map_err(|e| {
@@ -59,7 +60,18 @@ impl ModelClient for CommandCliClient {
             })?;
         }
 
-        let output = child.wait_with_output().await.map_err(|e| {
+        let output = tokio::time::timeout(
+            std::time::Duration::from_secs(300),
+            child.wait_with_output(),
+        )
+        .await
+        .map_err(|_| {
+            HollerError::Pipeline(format!(
+                "CLI '{}' timed out after 300 seconds",
+                self.command
+            ))
+        })?
+        .map_err(|e| {
             HollerError::Pipeline(format!("failed to wait for CLI '{}': {e}", self.command))
         })?;
         let text = String::from_utf8_lossy(&output.stdout).trim().to_string();

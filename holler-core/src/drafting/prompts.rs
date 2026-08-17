@@ -178,9 +178,7 @@ pub fn build_drafting_user_message(
     // continuity (badge timer counts down monotonically, isotope ratios
     // stay constant, dates stay constant, names stay spelled the same).
     if !para_ctx.story_facts.facts.is_empty() {
-        msg.push_str(
-            "ESTABLISHED FACTS (do not contradict; reuse exact values):\n",
-        );
+        msg.push_str("ESTABLISHED FACTS (do not contradict; reuse exact values):\n");
         let mut entries: Vec<(&String, &crate::types::FactValue)> =
             para_ctx.story_facts.facts.iter().collect();
         entries.sort_by(|a, b| a.0.cmp(b.0));
@@ -341,7 +339,10 @@ fn append_story_scaffold(
             prompt.push_str(&format!("- Controlling idea: {}\n", sc.controlling_idea));
         }
         if !sc.forced_choice.is_empty() {
-            prompt.push_str(&format!("- Forced choice at climax: {}\n", sc.forced_choice));
+            prompt.push_str(&format!(
+                "- Forced choice at climax: {}\n",
+                sc.forced_choice
+            ));
         }
         if !sc.irreversibility_test.is_empty() {
             prompt.push_str(&format!(
@@ -822,9 +823,7 @@ fn append_character_scaffold(prompt: &mut String, c: &Character) {
                  what the protagonist's misbelief costs them.)\n",
             );
         }
-        CharacterRole::ImpactCharacter
-        | CharacterRole::Relational
-        | CharacterRole::Ambient => {
+        CharacterRole::ImpactCharacter | CharacterRole::Relational | CharacterRole::Ambient => {
             prompt.push_str("      - (Supporting character; no scaffold-required fields.)\n");
         }
     }
@@ -861,7 +860,11 @@ fn append_stylometric_targets(prompt: &mut String, register: &str, profiles: &Re
     let picks: &[(&str, &str, &str)] = &[
         ("sentence_length_mean", "Sentence length (mean)", "words"),
         ("sentence_length_variance", "Sentence length variance", ""),
-        ("sentence_length_min", "Shortest sentence (typical)", "words"),
+        (
+            "sentence_length_min",
+            "Shortest sentence (typical)",
+            "words",
+        ),
         ("sentence_length_max", "Longest sentence (typical)", "words"),
         ("commas_per_sentence", "Commas per sentence", ""),
         ("semicolons_per_sentence", "Semicolons per sentence", ""),

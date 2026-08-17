@@ -261,6 +261,7 @@ mod tests {
         registers.insert(
             "sparse".to_string(),
             RegisterConfig {
+                description: None,
                 model: ModelId::from("qwen3.5-4b"),
                 lora: LoraId::from("lora_sparse"),
                 candidates: 3,
@@ -271,6 +272,7 @@ mod tests {
         registers.insert(
             "dialogue".to_string(),
             RegisterConfig {
+                description: None,
                 model: ModelId::from("qwen3.5-2b"),
                 lora: LoraId::from("lora_dialogue"),
                 candidates: 5,
@@ -696,11 +698,20 @@ mod tests {
     fn story_facts_record_then_get_round_trip() {
         let mut facts = StoryFacts::new();
         facts
-            .record("timer", FactValue::Number { value: "42:01".to_string(), units: String::new() })
+            .record(
+                "timer",
+                FactValue::Number {
+                    value: "42:01".to_string(),
+                    units: String::new(),
+                },
+            )
             .unwrap();
         assert_eq!(
             facts.get("timer"),
-            Some(&FactValue::Number { value: "42:01".to_string(), units: String::new() })
+            Some(&FactValue::Number {
+                value: "42:01".to_string(),
+                units: String::new()
+            })
         );
     }
 
@@ -713,7 +724,10 @@ mod tests {
         let result = facts.record("location", FactValue::Name("Fairbanks".to_string()));
         assert_eq!(result, Err(FactValue::Name("Anchorage".to_string())));
         // The stored value must remain the original.
-        assert_eq!(facts.get("location"), Some(&FactValue::Name("Anchorage".to_string())));
+        assert_eq!(
+            facts.get("location"),
+            Some(&FactValue::Name("Anchorage".to_string()))
+        );
     }
 
     #[test]
@@ -733,7 +747,10 @@ mod tests {
         facts
             .record(
                 "ppm",
-                FactValue::Number { value: "-38.4".to_string(), units: "ppm".to_string() },
+                FactValue::Number {
+                    value: "-38.4".to_string(),
+                    units: "ppm".to_string(),
+                },
             )
             .unwrap();
         facts
@@ -752,14 +769,25 @@ mod tests {
     #[test]
     fn fact_value_display_each_variant() {
         assert_eq!(
-            FactValue::Number { value: "42:01".to_string(), units: String::new() }.to_string(),
+            FactValue::Number {
+                value: "42:01".to_string(),
+                units: String::new()
+            }
+            .to_string(),
             "42:01"
         );
         assert_eq!(
-            FactValue::Number { value: "-38.4".to_string(), units: "ppm".to_string() }.to_string(),
+            FactValue::Number {
+                value: "-38.4".to_string(),
+                units: "ppm".to_string()
+            }
+            .to_string(),
             "-38.4 ppm"
         );
-        assert_eq!(FactValue::Date("2022-03-11".to_string()).to_string(), "2022-03-11");
+        assert_eq!(
+            FactValue::Date("2022-03-11".to_string()).to_string(),
+            "2022-03-11"
+        );
         assert_eq!(FactValue::Name("Reyes".to_string()).to_string(), "Reyes");
         assert_eq!(FactValue::Count(42).to_string(), "42");
     }
@@ -779,7 +807,9 @@ mod tests {
             foreshadowing_plants: vec![],
             foreshadowing_payoffs: vec![],
             motifs: vec![],
-            emotional_target: "the reader can now picture Iyabo as a specific, capable person with her own agenda".to_string(),
+            emotional_target:
+                "the reader can now picture Iyabo as a specific, capable person with her own agenda"
+                    .to_string(),
             precedes: None,
             estimated_paragraphs: 3,
             required_outcomes: vec![

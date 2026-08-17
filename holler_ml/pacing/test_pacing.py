@@ -1,28 +1,34 @@
 """Tests for the pacing profiler and clustering modules."""
+
 from __future__ import annotations
 
+import hashlib
 import json
 import math
+import sys
 
 import numpy as np
 import pytest
 
-from holler_ml.pacing.profiler import (
-    PACING_FEATURES,
-    parse_work_name,
-    compute_pacing_curves,
-    summarize_curves,
-)
+from holler_ml.pacing.__main__ import main as pacing_main
+from holler_ml.pacing.__main__ import run_pipeline as run_pacing_pipeline
 from holler_ml.pacing.clustering import (
-    resample_curves,
+    build_rust_pacing_profile,
     cluster_pacing_shapes,
     compute_cluster_templates,
+    resample_curves,
 )
-
+from holler_ml.pacing.profiler import (
+    PACING_FEATURES,
+    compute_pacing_curves,
+    parse_work_name,
+    summarize_curves,
+)
 
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
+
 
 def _make_record(work_name: str, index: int, features: list[float]) -> dict:
     """Build a synthetic stylometry record."""
@@ -70,6 +76,7 @@ def _make_work_records(
 # TestParseWorkName
 # ---------------------------------------------------------------------------
 
+
 class TestParseWorkName:
     def test_standard_id(self):
         assert parse_work_name("a_tale_of_two_cities_0042") == ("a_tale_of_two_cities", 42)
@@ -103,6 +110,7 @@ class TestParseWorkName:
 # ---------------------------------------------------------------------------
 # TestComputePacingCurves
 # ---------------------------------------------------------------------------
+
 
 class TestComputePacingCurves:
     def test_basic_curve_shape(self):
@@ -172,15 +180,12 @@ class TestComputePacingCurves:
         curves = compute_pacing_curves(records)
         for feat_name in PACING_FEATURES:
             for pos, val in curves["finitetest"]["velocity"][feat_name]:
-                assert math.isfinite(pos), f"Non-finite position in velocity"
-                assert math.isfinite(val), f"Non-finite value in velocity"
+                assert math.isfinite(pos), "Non-finite position in velocity"
+                assert math.isfinite(val), "Non-finite value in velocity"
 
     def test_multiple_works_separated(self):
         """Different works produce separate curve entries."""
-        records = (
-            _make_work_records("frankenstein", 10)
-            + _make_work_records("dracula", 10)
-        )
+        records = _make_work_records("frankenstein", 10) + _make_work_records("dracula", 10)
         curves = compute_pacing_curves(records)
         assert "frankenstein" in curves
         assert "dracula" in curves
@@ -223,6 +228,7 @@ class TestComputePacingCurves:
 # TestSummarizeCurves
 # ---------------------------------------------------------------------------
 
+
 class TestSummarizeCurves:
     def _make_curves_for_works(self, n_works: int, n_paragraphs: int = 20) -> dict:
         all_records: list[dict] = []
@@ -253,6 +259,7 @@ class TestSummarizeCurves:
 # ---------------------------------------------------------------------------
 # TestResampleCurves
 # ---------------------------------------------------------------------------
+
 
 class TestResampleCurves:
     def _make_curves(self, n_works: int = 5, n_paragraphs: int = 20) -> dict:
@@ -303,6 +310,7 @@ class TestResampleCurves:
 # TestClusterPacingShapes
 # ---------------------------------------------------------------------------
 
+
 class TestClusterPacingShapes:
     def _ascending_work(self, name: str, n: int = 30) -> dict:
         """Work with strongly ascending sentence length."""
@@ -321,10 +329,10 @@ class TestClusterPacingShapes:
     def test_basic_clustering_runs(self):
         """cluster_pacing_shapes runs without error and returns expected keys."""
         curves = compute_pacing_curves(
-            self._ascending_work("asc_1") +
-            self._flat_work("flat_1") +
-            self._flat_work("flat_2") +
-            self._descending_work("desc_1")
+            self._ascending_work("asc_1")
+            + self._flat_work("flat_1")
+            + self._flat_work("flat_2")
+            + self._descending_work("desc_1")
         )
         work_names, matrix = resample_curves(curves)
         result = cluster_pacing_shapes(work_names, matrix, min_cluster_size=2)
@@ -334,14 +342,19 @@ class TestClusterPacingShapes:
         assert "cluster_templates" in result
         assert len(result["work_assignments"]) == len(work_names)
 
+    def test_single_work_forms_one_cluster(self):
+        result = cluster_pacing_shapes(["only"], np.zeros((1, 4), dtype=np.float32))
+        assert result["work_assignments"] == [{"work": "only", "cluster": 0}]
+        assert result["n_clusters"] == 1
+
     def test_work_assignments_cover_all_works(self):
         """Every work in the input appears in work_assignments."""
         records = (
-            self._ascending_work("a1") +
-            self._ascending_work("a2") +
-            self._flat_work("f1") +
-            self._flat_work("f2") +
-            self._descending_work("d1")
+            self._ascending_work("a1")
+            + self._ascending_work("a2")
+            + self._flat_work("f1")
+            + self._flat_work("f2")
+            + self._descending_work("d1")
         )
         curves = compute_pacing_curves(records)
         work_names, matrix = resample_curves(curves)
@@ -353,9 +366,11 @@ class TestClusterPacingShapes:
     def test_cluster_labels_are_ints(self):
         """All cluster assignments are plain Python ints."""
         records = (
-            self._flat_work("f1") + self._flat_work("f2") +
-            self._ascending_work("a1") + self._ascending_work("a2") +
-            self._descending_work("d1")
+            self._flat_work("f1")
+            + self._flat_work("f2")
+            + self._ascending_work("a1")
+            + self._ascending_work("a2")
+            + self._descending_work("d1")
         )
         curves = compute_pacing_curves(records)
         work_names, matrix = resample_curves(curves)
@@ -367,9 +382,12 @@ class TestClusterPacingShapes:
     def test_no_noise_in_output(self):
         """No work should be assigned to cluster -1 (noise is reassigned)."""
         records = (
-            self._flat_work("f1") + self._flat_work("f2") +
-            self._ascending_work("a1") + self._ascending_work("a2") +
-            self._descending_work("d1") + self._descending_work("d2")
+            self._flat_work("f1")
+            + self._flat_work("f2")
+            + self._ascending_work("a1")
+            + self._ascending_work("a2")
+            + self._descending_work("d1")
+            + self._descending_work("d2")
         )
         curves = compute_pacing_curves(records)
         work_names, matrix = resample_curves(curves)
@@ -383,6 +401,7 @@ class TestClusterPacingShapes:
 # TestComputeClusterTemplates
 # ---------------------------------------------------------------------------
 
+
 class TestComputeClusterTemplates:
     def test_templates_have_mean_curves(self):
         """Each template contains mean_curves and mean_velocity for all features."""
@@ -393,10 +412,9 @@ class TestComputeClusterTemplates:
             records.extend(_make_work_records(f"group1_work{i}", 20))
 
         curves = compute_pacing_curves(records)
-        assignments = (
-            [{"work": f"group0_work{i}", "cluster": 0} for i in range(3)] +
-            [{"work": f"group1_work{i}", "cluster": 1} for i in range(3)]
-        )
+        assignments = [{"work": f"group0_work{i}", "cluster": 0} for i in range(3)] + [
+            {"work": f"group1_work{i}", "cluster": 1} for i in range(3)
+        ]
         templates = compute_cluster_templates(curves, assignments, n_points=20)
 
         assert "0" in templates
@@ -428,3 +446,171 @@ class TestComputeClusterTemplates:
         """Empty assignments produce empty templates."""
         templates = compute_cluster_templates({}, [], n_points=20)
         assert templates == {}
+
+
+class TestRustPacingProfile:
+    def test_exact_rust_shape_uses_only_runtime_features(self):
+        template = {
+            "mean_curves": {
+                "sentence_length": [(0.0, 10.0), (1.0, 20.0)],
+                "vocabulary_richness": [(0.0, 0.4), (1.0, 0.6)],
+                "syntactic_complexity": [(0.0, 1.0), (1.0, 2.0)],
+                "clause_density": [(0.0, 99.0), (1.0, 99.0)],
+            }
+        }
+
+        profile = build_rust_pacing_profile("7", template)
+
+        assert profile == {
+            "schema_version": 1,
+            "source_cluster": "pacing_cluster:7",
+            "targets": [
+                {
+                    "normalized_position": 0.0,
+                    "sentence_length": 10.0,
+                    "vocabulary_richness": 0.4,
+                    "syntactic_complexity": 1.0,
+                },
+                {
+                    "normalized_position": 1.0,
+                    "sentence_length": 20.0,
+                    "vocabulary_richness": 0.6,
+                    "syntactic_complexity": 2.0,
+                },
+            ],
+        }
+
+    def test_rejects_misaligned_runtime_curves(self):
+        template = {
+            "mean_curves": {
+                "sentence_length": [(0.0, 10.0), (1.0, 20.0)],
+                "vocabulary_richness": [(0.0, 0.4)],
+                "syntactic_complexity": [(0.0, 1.0), (1.0, 2.0)],
+            }
+        }
+
+        with pytest.raises(ValueError, match="same positions"):
+            build_rust_pacing_profile("7", template)
+
+    def test_fit_metadata_and_assignments_are_seeded(self):
+        matrix = np.array(
+            [
+                [0.0, 0.0],
+                [0.1, 0.0],
+                [9.9, 10.0],
+                [10.0, 10.0],
+            ],
+            dtype=np.float32,
+        )
+        names = ["a", "b", "c", "d"]
+
+        first = cluster_pacing_shapes(names, matrix, random_state=17)
+        second = cluster_pacing_shapes(names, matrix, random_state=17)
+
+        assert first == second
+        assert first["fit_state"]["random_seed"] == 17
+        assert first["fit_state"]["n_jobs"] == 1
+
+
+class TestPacingRunStage:
+    @staticmethod
+    def _write_input(path):
+        records = _make_work_records("alpha", 5) + _make_work_records("beta", 5)
+        path.write_text(json.dumps(records), encoding="utf-8")
+
+    @staticmethod
+    def _one_cluster(work_names, _matrix, **_kwargs):
+        return {
+            "work_assignments": [
+                {"work": work_name, "cluster": 0} for work_name in work_names
+            ],
+            "cluster_templates": {},
+            "n_clusters": 1,
+            "fit_state": {
+                "algorithm": "test_one_cluster",
+                "random_seed": 42,
+                "n_jobs": 1,
+            },
+        }
+
+    def test_run_cli_profiles_clusters_and_materializes_deterministically(
+        self, tmp_path, monkeypatch
+    ):
+        input_path = tmp_path / "stylometry.json"
+        output_dir = tmp_path / "pacing"
+        self._write_input(input_path)
+        monkeypatch.setattr(
+            "holler_ml.pacing.clustering.cluster_pacing_shapes",
+            self._one_cluster,
+        )
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "holler_ml.pacing",
+                "run",
+                str(input_path),
+                str(output_dir),
+                "--min-paragraphs",
+                "5",
+            ],
+        )
+
+        pacing_main()
+        first_manifest_bytes = (output_dir / "manifest.json").read_bytes()
+        manifest = json.loads(first_manifest_bytes)
+
+        assert manifest["artifact"] == "hoot.pacing"
+        assert manifest["inputs"] == [
+            {
+                "name": "stylometry.json",
+                "sha256": hashlib.sha256(input_path.read_bytes()).hexdigest(),
+            }
+        ]
+        assert manifest["runtime_profiles"] == [
+            {
+                "cluster": "0",
+                "source_cluster": "pacing_cluster:0",
+                "path": "pacing_profile_cluster_0.json",
+            }
+        ]
+        declared = {entry["path"] for entry in manifest["outputs"]}
+        assert declared == {
+            "_index.json",
+            "_summary.json",
+            "alpha.json",
+            "beta.json",
+            "pacing_clusters.json",
+            "pacing_profile_cluster_0.json",
+        }
+        assert all((output_dir / path).is_file() for path in declared)
+        runtime = json.loads(
+            (output_dir / "pacing_profile_cluster_0.json").read_text(encoding="utf-8")
+        )
+        assert set(runtime) == {"schema_version", "source_cluster", "targets"}
+        assert runtime["targets"]
+
+        pacing_main()
+        assert (output_dir / "manifest.json").read_bytes() == first_manifest_bytes
+
+    def test_run_removes_stale_success_manifest_before_cluster_failure(
+        self, tmp_path, monkeypatch
+    ):
+        input_path = tmp_path / "stylometry.json"
+        output_dir = tmp_path / "pacing"
+        output_dir.mkdir()
+        (output_dir / "manifest.json").write_text('{"status":"complete"}', encoding="utf-8")
+        self._write_input(input_path)
+
+        def fail_cluster(*_args, **_kwargs):
+            raise ValueError("cluster fit failed")
+
+        monkeypatch.setattr(
+            "holler_ml.pacing.clustering.cluster_pacing_shapes",
+            fail_cluster,
+        )
+
+        with pytest.raises(ValueError, match="cluster fit failed"):
+            run_pacing_pipeline(input_path, output_dir)
+
+        assert not (output_dir / "manifest.json").exists()

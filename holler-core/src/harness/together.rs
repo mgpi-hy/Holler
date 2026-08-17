@@ -74,7 +74,11 @@ pub struct TogetherClient {
 impl TogetherClient {
     pub fn new(api_key: String) -> Self {
         Self {
-            http: Client::new(),
+            http: Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(300))
+                .build()
+                .expect("valid HTTP client configuration"),
             api_key,
         }
     }
@@ -124,14 +128,23 @@ impl TogetherClient {
         }
     }
 
-    fn translate_response(&self, resp: TogetherResponse) -> CompletionResponse {
+    fn translate_response(
+        &self,
+        resp: TogetherResponse,
+    ) -> Result<CompletionResponse, HollerError> {
         let text = resp
             .choices
             .first()
             .map(|c| c.message.content.clone())
             .unwrap_or_default();
 
-        CompletionResponse {
+        if text.trim().is_empty() {
+            return Err(HollerError::Pipeline(
+                "Together returned an empty completion".to_string(),
+            ));
+        }
+
+        Ok(CompletionResponse {
             text,
             token_count: TokenCount {
                 input: resp.usage.prompt_tokens,
@@ -140,7 +153,7 @@ impl TogetherClient {
             model: ModelId(resp.model.unwrap_or_else(|| resp.id.clone())),
             request_id: resp.id,
             timestamp: Utc::now(),
-        }
+        })
     }
 }
 
@@ -181,6 +194,6 @@ impl ModelClient for TogetherClient {
         }
 
         let api_response: TogetherResponse = response.json().await?;
-        Ok(self.translate_response(api_response))
+        self.translate_response(api_response)
     }
 }

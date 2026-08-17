@@ -22,9 +22,10 @@ impl Ingestor for DirectoryIngestor {
 
         for entry in WalkDir::new(path)
             .follow_links(false)
+            .sort_by_file_name()
             .into_iter()
-            .filter_map(|e| e.ok())
         {
+            let entry = entry.map_err(|error| IngestError::ParseError(error.to_string()))?;
             let file_path = entry.path();
             if !file_path.is_file() {
                 continue;
@@ -55,17 +56,12 @@ impl Ingestor for DirectoryIngestor {
                     let base = all.len();
                     for (i, para) in paras.iter_mut().enumerate() {
                         para.index = (base + i) as u32;
-                        para.id = make_paragraph_id(&para.work, base + i);
+                        para.id = make_paragraph_id(&para.author, &para.work, base + i);
                     }
                     all.extend(paras);
                 }
                 Err(IngestError::EmptySource) => {
                     // Skip empty files silently.
-                }
-                Err(IngestError::IoError(_)) => {
-                    // Skip files that can't be read (non-UTF8, permissions, etc.)
-                    // rather than aborting the entire directory ingest.
-                    tracing::warn!(path = %file_path.display(), "skipping unreadable file");
                 }
                 Err(e) => return Err(e),
             }

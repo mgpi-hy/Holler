@@ -117,7 +117,12 @@ async fn full_scene_draft_saves_paragraphs_to_ledger() {
 
     let mut drafted_texts = vec![];
     for pp in &plan.paragraph_plans {
-        let para_ctx = assemble_paragraph_context(pp, &drafted_texts, plan.paragraph_plans.len(), Default::default());
+        let para_ctx = assemble_paragraph_context(
+            pp,
+            &drafted_texts,
+            plan.paragraph_plans.len(),
+            Default::default(),
+        );
         let dp = drafter
             .draft_paragraph(&scene_ctx, &para_ctx, &ledger)
             .await
@@ -168,7 +173,8 @@ async fn two_scene_continuity_bridge_flows_correctly() {
         .unwrap();
     let plan1 = drafter.plan_scene(&ctx1).await.unwrap();
     for pp in &plan1.paragraph_plans {
-        let para_ctx = assemble_paragraph_context(pp, &[], plan1.paragraph_plans.len(), Default::default());
+        let para_ctx =
+            assemble_paragraph_context(pp, &[], plan1.paragraph_plans.len(), Default::default());
         let dp = drafter
             .draft_paragraph(&ctx1, &para_ctx, &ledger)
             .await
@@ -190,7 +196,8 @@ async fn two_scene_continuity_bridge_flows_correctly() {
     let plan2 = drafter.plan_scene(&ctx2).await.unwrap();
     assert_eq!(plan2.paragraph_plans.len(), 1);
 
-    let para_ctx = assemble_paragraph_context(&plan2.paragraph_plans[0], &[], 1, Default::default());
+    let para_ctx =
+        assemble_paragraph_context(&plan2.paragraph_plans[0], &[], 1, Default::default());
     let dp = drafter
         .draft_paragraph(&ctx2, &para_ctx, &ledger)
         .await
@@ -222,4 +229,31 @@ async fn resume_partial_scene_skips_existing_paragraphs_in_ledger() {
         .unwrap();
     assert_eq!(all[0].text, "Already drafted one.");
     assert_eq!(all[1].text, "Already drafted two.");
+}
+
+#[tokio::test]
+async fn scene_plan_round_trip_preserves_resume_instructions() {
+    use crate::drafting::pipeline::{load_scene_plan, save_scene_plan};
+    use crate::drafting::types::ScenePlan;
+
+    let tmp = TempDir::new().unwrap();
+    let path = tmp.path().join("scene_001.ron");
+    let plan = ScenePlan {
+        scene_id: SceneId::from("scene_001"),
+        paragraph_plans: vec![make_paragraph_plan(0, false), make_paragraph_plan(1, true)],
+        dialogue_segments: vec![],
+    };
+
+    save_scene_plan(&path, &plan).await.unwrap();
+    let loaded = load_scene_plan(&path).unwrap().unwrap();
+
+    assert_eq!(loaded.paragraph_plans.len(), 2);
+    assert_eq!(
+        loaded.paragraph_plans[0].instruction,
+        plan.paragraph_plans[0].instruction
+    );
+    assert_eq!(
+        loaded.paragraph_plans[1].is_dialogue,
+        plan.paragraph_plans[1].is_dialogue
+    );
 }

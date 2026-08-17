@@ -52,7 +52,15 @@ pub async fn run_plot_design(
     .await?;
 
     info!("PlotDesign: controlling idea");
-    let theme = controlling_idea(premise, &antagonist, &protagonist, &spine, &harness, author_model).await?;
+    let theme = controlling_idea(
+        premise,
+        &antagonist,
+        &protagonist,
+        &spine,
+        &harness,
+        author_model,
+    )
+    .await?;
     info!(
         irreversibility = %theme.irreversibility_test,
         "PlotDesign: irreversibility test captured for PlotCheck"
@@ -139,9 +147,8 @@ async fn antagonist_sheet(
 
 fn parse_antagonist(text: &str) -> Result<AntagonistSheet, HollerError> {
     let json_text = extract_json_object(text).unwrap_or(text);
-    let value: serde_json::Value = serde_json::from_str(json_text).map_err(|e| {
-        HollerError::Pipeline(format!("could not parse antagonist sheet: {}", e))
-    })?;
+    let value: serde_json::Value = serde_json::from_str(json_text)
+        .map_err(|e| HollerError::Pipeline(format!("could not parse antagonist sheet: {}", e)))?;
 
     let name = require_str(&value, "antagonist_name")?;
     let desire_surface = require_str(&value, "desire_surface")?;
@@ -214,9 +221,8 @@ async fn protagonist_sheet(
 
 fn parse_protagonist(text: &str) -> Result<ProtagonistSheet, HollerError> {
     let json_text = extract_json_object(text).unwrap_or(text);
-    let value: serde_json::Value = serde_json::from_str(json_text).map_err(|e| {
-        HollerError::Pipeline(format!("could not parse protagonist sheet: {}", e))
-    })?;
+    let value: serde_json::Value = serde_json::from_str(json_text)
+        .map_err(|e| HollerError::Pipeline(format!("could not parse protagonist sheet: {}", e)))?;
 
     let name = require_str(&value, "protagonist_name")?;
     let desire_surface = require_str(&value, "desire_surface")?;
@@ -311,9 +317,8 @@ async fn causal_spine(
 
 fn parse_causal_spine(text: &str) -> Result<Vec<SpineNode>, HollerError> {
     let json_text = extract_json_object(text).unwrap_or(text);
-    let value: serde_json::Value = serde_json::from_str(json_text).map_err(|e| {
-        HollerError::Pipeline(format!("could not parse causal spine: {}", e))
-    })?;
+    let value: serde_json::Value = serde_json::from_str(json_text)
+        .map_err(|e| HollerError::Pipeline(format!("could not parse causal spine: {}", e)))?;
 
     let arr = value
         .get("causal_spine")
@@ -429,9 +434,8 @@ async fn controlling_idea(
 
 fn parse_controlling_idea(text: &str) -> Result<ControllingIdeaSheet, HollerError> {
     let json_text = extract_json_object(text).unwrap_or(text);
-    let value: serde_json::Value = serde_json::from_str(json_text).map_err(|e| {
-        HollerError::Pipeline(format!("could not parse controlling idea: {}", e))
-    })?;
+    let value: serde_json::Value = serde_json::from_str(json_text)
+        .map_err(|e| HollerError::Pipeline(format!("could not parse controlling idea: {}", e)))?;
 
     let controlling_idea = require_str(&value, "controlling_idea")?;
     let forced_choice = require_str(&value, "forced_choice")?;
@@ -452,7 +456,9 @@ fn require_str(value: &serde_json::Value, field: &str) -> Result<String, HollerE
         .and_then(|v| v.as_str())
         .map(String::from)
         .filter(|s| !s.trim().is_empty())
-        .ok_or_else(|| HollerError::Pipeline(format!("required field '{}' missing or empty", field)))
+        .ok_or_else(|| {
+            HollerError::Pipeline(format!("required field '{}' missing or empty", field))
+        })
 }
 
 #[cfg(test)]

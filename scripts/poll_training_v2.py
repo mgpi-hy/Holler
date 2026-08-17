@@ -1,4 +1,5 @@
 """Poll Together AI training job status and update v2 registry."""
+
 import json
 import os
 import sys

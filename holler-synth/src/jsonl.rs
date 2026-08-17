@@ -3,60 +3,40 @@
 use std::io::{self, Write};
 use std::path::Path;
 
+use holler_common::revision_contract::{
+    RevisionMessage, training_messages, training_messages_with_description,
+};
 use serde::Serialize;
 
 /// A single Together AI chat training example.
-/// Format: {"messages": [{"role": "user", "content": "..."}, {"role": "assistant", "content": "..."}]}
+/// Format: system + focal user input + human-authored assistant target.
 #[derive(Debug, Serialize)]
 pub struct ChatTrainingExample {
-    pub messages: Vec<ChatMessage>,
-}
-
-#[derive(Debug, Serialize)]
-pub struct ChatMessage {
-    pub role: String,
-    pub content: String,
+    pub messages: Vec<RevisionMessage>,
 }
 
 impl ChatTrainingExample {
-    /// Build a training pair from the spec:
-    /// User content: [preceding_para] [claude_rewrite] [following_para]
-    /// Assistant content: [original_paragraph]
-    pub fn from_pair(
-        claude_rewrite: &str,
-        original: &str,
-        preceding: Option<&str>,
-        following: Option<&str>,
-    ) -> Self {
-        let mut user_parts = Vec::new();
-
-        if let Some(pre) = preceding {
-            if !pre.is_empty() {
-                user_parts.push(pre.to_string());
-            }
-        }
-
-        user_parts.push(claude_rewrite.to_string());
-
-        if let Some(fol) = following {
-            if !fol.is_empty() {
-                user_parts.push(fol.to_string());
-            }
-        }
-
-        let user_content = user_parts.join("\n\n");
-
+    /// Build an inference-shaped, focal-only training pair. Narrative context
+    /// belongs to mirror generation, not the provider training envelope.
+    pub fn from_pair(register: &str, drafter_mirror: &str, original: &str) -> Self {
         Self {
-            messages: vec![
-                ChatMessage {
-                    role: "user".to_string(),
-                    content: user_content,
-                },
-                ChatMessage {
-                    role: "assistant".to_string(),
-                    content: original.to_string(),
-                },
-            ],
+            messages: training_messages(register, drafter_mirror, original),
+        }
+    }
+
+    pub fn from_pair_with_description(
+        register: &str,
+        description: &str,
+        drafter_mirror: &str,
+        original: &str,
+    ) -> Self {
+        Self {
+            messages: training_messages_with_description(
+                register,
+                Some(description),
+                drafter_mirror,
+                original,
+            ),
         }
     }
 }
@@ -67,8 +47,7 @@ pub fn append_jsonl(path: &Path, example: &ChatTrainingExample) -> io::Result<()
         .create(true)
         .append(true)
         .open(path)?;
-    let line =
-        serde_json::to_string(example).map_err(|e| io::Error::new(io::ErrorKind::Other, e))?;
+    let line = serde_json::to_string(example).map_err(io::Error::other)?;
     writeln!(file, "{}", line)?;
     Ok(())
 }
@@ -87,38 +66,33 @@ mod tests {
     use super::*;
 
     #[test]
-    fn training_example_with_context() {
-        let example = ChatTrainingExample::from_pair(
-            "Claude rewrote this.",
-            "The original paragraph.",
-            Some("Previous paragraph."),
-            Some("Next paragraph."),
-        );
+    fn training_example_matches_revision_contract() {
+        let example =
+            ChatTrainingExample::from_pair("spare", "Drafter mirror.", "Original paragraph.");
 
-        assert_eq!(example.messages.len(), 2);
-        assert_eq!(example.messages[0].role, "user");
-        assert!(example.messages[0].content.contains("Previous paragraph."));
-        assert!(example.messages[0].content.contains("Claude rewrote this."));
-        assert!(example.messages[0].content.contains("Next paragraph."));
-        assert_eq!(example.messages[1].role, "assistant");
-        assert_eq!(example.messages[1].content, "The original paragraph.");
+        assert_eq!(example.messages.len(), 3);
+        assert_eq!(example.messages[1].content, "Drafter mirror.");
+        assert_eq!(example.messages[2].content, "Original paragraph.");
     }
 
     #[test]
-    fn training_example_no_context() {
-        let example = ChatTrainingExample::from_pair(
-            "Claude rewrote this.",
-            "The original paragraph.",
-            None,
-            None,
+    fn dynamic_register_uses_discovered_description() {
+        let example = ChatTrainingExample::from_pair_with_description(
+            "dynamic",
+            "High clause depth.",
+            "Drafter mirror.",
+            "Original paragraph.",
         );
-
-        assert_eq!(example.messages[0].content, "Claude rewrote this.");
+        assert!(
+            example.messages[0]
+                .content
+                .starts_with("High clause depth.")
+        );
     }
 
     #[test]
     fn jsonl_serialization() {
-        let example = ChatTrainingExample::from_pair("Rewrite.", "Original.", None, None);
+        let example = ChatTrainingExample::from_pair("spare", "Rewrite.", "Original.");
 
         let json = serde_json::to_string(&example).unwrap();
         assert!(json.contains(r#""role":"user"#));
@@ -136,7 +110,7 @@ mod tests {
         // Clean up from any previous run
         let _ = std::fs::remove_file(&path);
 
-        let example = ChatTrainingExample::from_pair("R.", "O.", None, None);
+        let example = ChatTrainingExample::from_pair("spare", "R.", "O.");
         append_jsonl(&path, &example).unwrap();
         append_jsonl(&path, &example).unwrap();
 

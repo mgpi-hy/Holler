@@ -367,7 +367,10 @@ mod tests {
         facts
             .record(
                 "ppm",
-                FactValue::Number { value: "-38.4".to_string(), units: "ppm".to_string() },
+                FactValue::Number {
+                    value: "-38.4".to_string(),
+                    units: "ppm".to_string(),
+                },
             )
             .unwrap();
         facts

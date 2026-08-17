@@ -7,6 +7,11 @@ use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
+use holler_common::types::GenerationUsage;
+
+use crate::content_mirror::{MirrorGeneration, parse_content_mirror, validate_rendered_input};
+use crate::prompts;
+
 // --- Wire types ---
 
 #[derive(Serialize)]
@@ -26,12 +31,48 @@ struct Message {
 
 #[derive(Deserialize)]
 struct Response {
+    id: Option<String>,
     content: Vec<ContentBlock>,
+    usage: Option<ApiUsage>,
+}
+
+#[derive(Deserialize)]
+struct ApiUsage {
+    input_tokens: Option<u64>,
+    output_tokens: Option<u64>,
 }
 
 #[derive(Deserialize)]
 struct ContentBlock {
     text: Option<String>,
+}
+
+struct CallResult {
+    text: String,
+    request_id: Option<String>,
+    usage: GenerationUsage,
+}
+
+fn combine_usage(first: &GenerationUsage, second: &GenerationUsage) -> GenerationUsage {
+    fn add(left: Option<u64>, right: Option<u64>) -> Option<u64> {
+        match (left, right) {
+            (None, None) => None,
+            (left, right) => Some(left.unwrap_or(0).saturating_add(right.unwrap_or(0))),
+        }
+    }
+    GenerationUsage {
+        input_tokens: add(first.input_tokens, second.input_tokens),
+        output_tokens: add(first.output_tokens, second.output_tokens),
+        cost_microusd: add(first.cost_microusd, second.cost_microusd),
+    }
+}
+
+fn combine_request_ids(first: Option<String>, second: Option<String>) -> Option<String> {
+    match (first, second) {
+        (None, None) => None,
+        (Some(value), None) | (None, Some(value)) => Some(value),
+        (Some(first), Some(second)) => Some(format!("extract:{first};render:{second}")),
+    }
 }
 
 // --- Error ---
@@ -43,7 +84,9 @@ pub enum SynthError {
     Io(std::io::Error),
     Json(serde_json::Error),
     Ron(String),
+    Config(String),
     EmptyResponse,
+    Timeout(Duration),
 }
 
 impl fmt::Display for SynthError {
@@ -54,7 +97,9 @@ impl fmt::Display for SynthError {
             Self::Io(e) => write!(f, "I/O error: {e}"),
             Self::Json(e) => write!(f, "JSON error: {e}"),
             Self::Ron(e) => write!(f, "RON error: {e}"),
+            Self::Config(e) => write!(f, "configuration error: {e}"),
             Self::EmptyResponse => write!(f, "Empty response from Claude"),
+            Self::Timeout(duration) => write!(f, "Claude call timed out after {duration:?}"),
         }
     }
 }
@@ -87,18 +132,20 @@ pub struct RewriteClient {
     model: String,
     base_url: String,
     max_retries: u32,
-    style_context: Option<String>,
 }
 
 impl RewriteClient {
     pub fn new(api_key: String) -> Self {
         Self {
-            http: Client::new(),
+            http: Client::builder()
+                .connect_timeout(Duration::from_secs(10))
+                .timeout(Duration::from_secs(300))
+                .build()
+                .expect("valid HTTP client configuration"),
             api_key,
             model: "claude-sonnet-4-20250514".to_string(),
             base_url: "https://api.anthropic.com".to_string(),
             max_retries: 3,
-            style_context: None,
         }
     }
 
@@ -112,60 +159,57 @@ impl RewriteClient {
         self
     }
 
-    pub fn with_style_context(mut self, ctx: &str) -> Self {
-        self.style_context = Some(ctx.to_string());
-        self
+    /// Generate a neutral/current-drafter mirror in two isolated steps.
+    pub async fn generate_mirror(
+        &self,
+        paragraph: &str,
+        preceding: Option<&str>,
+        following: Option<&str>,
+    ) -> Result<MirrorGeneration, SynthError> {
+        let extraction = Request {
+            model: self.model.clone(),
+            max_tokens: 2048,
+            messages: vec![Message {
+                role: "user".to_string(),
+                content: prompts::extraction_prompt(paragraph, preceding, following),
+            }],
+            temperature: Some(0.0),
+        };
+        let extraction = self.call_with_retry(&extraction).await?;
+        let content = parse_content_mirror(&extraction.text)?;
+        let rendering = Request {
+            model: self.model.clone(),
+            max_tokens: 2048,
+            messages: vec![Message {
+                role: "user".to_string(),
+                content: prompts::render_prompt(&content)?,
+            }],
+            temperature: Some(0.3),
+        };
+        let rendering = self.call_with_retry(&rendering).await?;
+        let input_text = validate_rendered_input(&rendering.text)?;
+        Ok(MirrorGeneration {
+            content,
+            input_text,
+            request_id: combine_request_ids(extraction.request_id, rendering.request_id),
+            usage: combine_usage(&extraction.usage, &rendering.usage),
+        })
     }
 
-    /// Rewrite a paragraph as ambitious literary fiction.
-    /// The literary rewrite becomes the training input; the original corpus text
-    /// is the target output. This matches the distribution at inference time,
-    /// where LoRAs receive Opus literary drafts.
+    /// Compatibility adapter for callers not yet migrated to `MirrorBackend`.
     pub async fn rewrite_paragraph(
         &self,
         paragraph: &str,
         preceding: Option<&str>,
         following: Option<&str>,
     ) -> Result<String, SynthError> {
-        let mut prompt = String::new();
-        if let Some(ref ctx) = self.style_context {
-            prompt.push_str(ctx);
-            prompt.push('\n');
-        }
-        if let Some(pre) = preceding {
-            prompt.push_str("Here is the preceding paragraph for context:\n");
-            prompt.push_str(pre);
-            prompt.push_str("\n\n");
-        }
-        prompt.push_str(
-            "Rewrite the following paragraph as literary fiction at its most ambitious, \
-             within the stylometric targets above. Deploy complex sentence architecture, \
-             rich sensory detail, interior consciousness, and atmospheric layering, but \
-             keep the measurable distribution (sentence length, punctuation density, \
-             subordination, lexical density) inside the given ranges for this register. \
-             Write as if drafting a novel, not explaining or paraphrasing. Keep the same \
-             meaning and rough length. Output only the rewritten paragraph, nothing else.\n\n",
-        );
-        prompt.push_str(paragraph);
-        if let Some(fol) = following {
-            prompt.push_str("\n\nHere is the following paragraph for context:\n");
-            prompt.push_str(fol);
-        }
-
-        let request = Request {
-            model: self.model.clone(),
-            max_tokens: 2048,
-            messages: vec![Message {
-                role: "user".to_string(),
-                content: prompt,
-            }],
-            temperature: Some(0.7),
-        };
-
-        self.call_with_retry(&request).await
+        Ok(self
+            .generate_mirror(paragraph, preceding, following)
+            .await?
+            .input_text)
     }
 
-    async fn call_with_retry(&self, request: &Request) -> Result<String, SynthError> {
+    async fn call_with_retry(&self, request: &Request) -> Result<CallResult, SynthError> {
         let mut last_error = None;
 
         for attempt in 0..=self.max_retries {
@@ -196,7 +240,7 @@ impl RewriteClient {
         Err(last_error.unwrap_or(SynthError::EmptyResponse))
     }
 
-    async fn call_once(&self, request: &Request) -> Result<String, SynthError> {
+    async fn call_once(&self, request: &Request) -> Result<CallResult, SynthError> {
         let url = format!("{}/v1/messages", self.base_url);
 
         let response = self
@@ -227,7 +271,15 @@ impl RewriteClient {
             return Err(SynthError::EmptyResponse);
         }
 
-        Ok(text)
+        Ok(CallResult {
+            text,
+            request_id: resp.id,
+            usage: GenerationUsage {
+                input_tokens: resp.usage.as_ref().and_then(|usage| usage.input_tokens),
+                output_tokens: resp.usage.as_ref().and_then(|usage| usage.output_tokens),
+                cost_microusd: None,
+            },
+        })
     }
 }
 
@@ -240,7 +292,13 @@ pub struct CliRewriteClient {
     model: Option<String>,
     effort: Option<String>,
     max_retries: u32,
-    style_context: Option<String>,
+    timeout: Duration,
+}
+
+impl Default for CliRewriteClient {
+    fn default() -> Self {
+        Self::new()
+    }
 }
 
 impl CliRewriteClient {
@@ -257,7 +315,7 @@ impl CliRewriteClient {
             model: None,
             effort: None,
             max_retries: 3,
-            style_context: None,
+            timeout: Duration::from_secs(300),
         }
     }
 
@@ -276,50 +334,68 @@ impl CliRewriteClient {
         self
     }
 
-    pub fn with_style_context(mut self, ctx: &str) -> Self {
-        self.style_context = Some(ctx.to_string());
+    pub fn with_timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = timeout;
         self
     }
 
-    /// Rewrite a paragraph as ambitious literary fiction via Claude CLI.
+    pub async fn generate_mirror(
+        &self,
+        paragraph: &str,
+        preceding: Option<&str>,
+        following: Option<&str>,
+    ) -> Result<MirrorGeneration, SynthError> {
+        let extraction_prompt = prompts::extraction_prompt(paragraph, preceding, following);
+        let extraction = self
+            .call_with_retry(
+                &extraction_prompt,
+                Some(prompts::CONTENT_MIRROR_JSON_SCHEMA),
+            )
+            .await?;
+        let content = parse_content_mirror(&extraction.text)?;
+        let render_prompt = prompts::render_prompt(&content)?;
+        let rendering = self.call_with_retry(&render_prompt, None).await?;
+        let input_text = validate_rendered_input(&rendering.text)?;
+        Ok(MirrorGeneration {
+            content,
+            input_text,
+            request_id: combine_request_ids(extraction.request_id, rendering.request_id),
+            usage: combine_usage(&extraction.usage, &rendering.usage),
+        })
+    }
+
     pub async fn rewrite_paragraph(
         &self,
         paragraph: &str,
         preceding: Option<&str>,
         following: Option<&str>,
     ) -> Result<String, SynthError> {
-        let mut prompt = String::new();
-        if let Some(ref ctx) = self.style_context {
-            prompt.push_str(ctx);
-            prompt.push('\n');
-        }
-        if let Some(pre) = preceding {
-            prompt.push_str("Here is the preceding paragraph for context:\n");
-            prompt.push_str(pre);
-            prompt.push_str("\n\n");
-        }
-        prompt.push_str(
-            "Rewrite the following paragraph as literary fiction at its most ambitious, \
-             within the stylometric targets above. Deploy complex sentence architecture, \
-             rich sensory detail, interior consciousness, and atmospheric layering, but \
-             keep the measurable distribution (sentence length, punctuation density, \
-             subordination, lexical density) inside the given ranges for this register. \
-             Write as if drafting a novel, not explaining or paraphrasing. Keep the same \
-             meaning and rough length. Output only the rewritten paragraph, nothing else.\n\n",
-        );
-        prompt.push_str(paragraph);
-        if let Some(fol) = following {
-            prompt.push_str("\n\nHere is the following paragraph for context:\n");
-            prompt.push_str(fol);
-        }
+        Ok(self
+            .generate_mirror(paragraph, preceding, following)
+            .await?
+            .input_text)
+    }
 
+    async fn call_with_retry(
+        &self,
+        prompt: &str,
+        json_schema: Option<&str>,
+    ) -> Result<CallResult, SynthError> {
         let mut last_error = None;
 
         for attempt in 0..=self.max_retries {
-            match self.call_cli(&prompt).await {
+            match self.call_cli(prompt, json_schema).await {
                 Ok(text) => return Ok(text),
                 Err(e) => {
-                    if attempt == self.max_retries {
+                    let retriable = matches!(
+                        &e,
+                        SynthError::Timeout(_)
+                            | SynthError::Api {
+                                status: 75 | 124 | 137 | 143,
+                                ..
+                            }
+                    );
+                    if !retriable || attempt == self.max_retries {
                         return Err(e);
                     }
                     let delay_ms = 1000 * 2u64.pow(attempt);
@@ -333,11 +409,34 @@ impl CliRewriteClient {
         Err(last_error.unwrap_or(SynthError::EmptyResponse))
     }
 
-    async fn call_cli(&self, prompt: &str) -> Result<String, SynthError> {
+    async fn call_cli(
+        &self,
+        prompt: &str,
+        json_schema: Option<&str>,
+    ) -> Result<CallResult, SynthError> {
         // Pass prompt via stdin to avoid OS argument length limits on large paragraphs.
         // Remove ANTHROPIC_API_KEY so the CLI uses Max billing, not the API.
         // Set it to empty rather than removing it, to avoid stripping PATH on Windows.
-        let mut args: Vec<String> = vec!["-p".into(), "--output-format".into(), "text".into()];
+        let mut args: Vec<String> = vec![
+            "-p".into(),
+            "--output-format".into(),
+            "json".into(),
+            "--no-session-persistence".into(),
+            "--max-turns".into(),
+            "1".into(),
+            "--tools".into(),
+            "".into(),
+            "--disallowedTools".into(),
+            "mcp__*".into(),
+            "--disable-slash-commands".into(),
+            "--safe-mode".into(),
+            "--permission-mode".into(),
+            "dontAsk".into(),
+        ];
+        if let Some(schema) = json_schema {
+            args.push("--json-schema".into());
+            args.push(schema.to_string());
+        }
         if let Some(ref model) = self.model {
             args.push("--model".into());
             args.push(model.clone());
@@ -347,11 +446,13 @@ impl CliRewriteClient {
             args.push(effort.clone());
         }
 
+        let neutral_cwd = tempfile::tempdir()?;
         let mut command = tokio::process::Command::new(&self.claude_cmd);
         command
             .args(&args)
             .env("ANTHROPIC_API_KEY", "")
             .env("GIT_TERMINAL_PROMPT", "0")
+            .current_dir(neutral_cwd.path())
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::piped())
@@ -365,7 +466,10 @@ impl CliRewriteClient {
             drop(stdin); // close stdin so claude reads EOF
         }
 
-        let output = child.wait_with_output().await?;
+        let output = match tokio::time::timeout(self.timeout, child.wait_with_output()).await {
+            Ok(result) => result?,
+            Err(_) => return Err(SynthError::Timeout(self.timeout)),
+        };
 
         if !output.status.success() {
             let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
@@ -382,17 +486,106 @@ impl CliRewriteClient {
             });
         }
 
-        let text = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        let value: serde_json::Value = serde_json::from_str(&stdout)?;
+        if value
+            .get("is_error")
+            .and_then(serde_json::Value::as_bool)
+            .unwrap_or(false)
+        {
+            return Err(SynthError::Config(
+                "Claude CLI returned an error result".to_string(),
+            ));
+        }
+        let text = value
+            .get("result")
+            .and_then(serde_json::Value::as_str)
+            .or_else(|| value.get("text").and_then(serde_json::Value::as_str))
+            .filter(|text| !text.trim().is_empty())
+            .map(str::to_string)
+            .or_else(|| {
+                value
+                    .get("structured_output")
+                    .map(serde_json::Value::to_string)
+            })
+            .ok_or_else(|| {
+                SynthError::Config(
+                    "Claude JSON output did not contain result, text, or structured_output"
+                        .to_string(),
+                )
+            })?
+            .trim()
+            .to_string();
 
         if text.is_empty() {
             return Err(SynthError::EmptyResponse);
         }
 
-        Ok(text)
+        let usage = value.get("usage").and_then(serde_json::Value::as_object);
+        let token_count = |key: &str| usage.and_then(|object| object.get(key)?.as_u64());
+        let cost_microusd = value
+            .get("total_cost_usd")
+            .and_then(serde_json::Value::as_f64)
+            .filter(|cost| cost.is_finite() && *cost >= 0.0)
+            .map(|cost| (cost * 1_000_000.0).round() as u64);
+        Ok(CallResult {
+            text,
+            request_id: value
+                .get("session_id")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            usage: GenerationUsage {
+                input_tokens: token_count("input_tokens"),
+                output_tokens: token_count("output_tokens"),
+                cost_microusd,
+            },
+        })
     }
 }
 
 // --- Unified trait ---
+
+/// Two-step backend used by the canonical mirrored-data pipeline.
+pub trait MirrorBackend: Send + Sync {
+    fn generate_mirror<'a>(
+        &'a self,
+        paragraph: &'a str,
+        preceding: Option<&'a str>,
+        following: Option<&'a str>,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<MirrorGeneration, SynthError>> + Send + 'a>,
+    >;
+}
+
+impl MirrorBackend for CliRewriteClient {
+    fn generate_mirror<'a>(
+        &'a self,
+        paragraph: &'a str,
+        preceding: Option<&'a str>,
+        following: Option<&'a str>,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<MirrorGeneration, SynthError>> + Send + 'a>,
+    > {
+        Box::pin(CliRewriteClient::generate_mirror(
+            self, paragraph, preceding, following,
+        ))
+    }
+}
+
+impl MirrorBackend for RewriteClient {
+    fn generate_mirror<'a>(
+        &'a self,
+        paragraph: &'a str,
+        preceding: Option<&'a str>,
+        following: Option<&'a str>,
+    ) -> std::pin::Pin<
+        Box<dyn std::future::Future<Output = Result<MirrorGeneration, SynthError>> + Send + 'a>,
+    > {
+        Box::pin(RewriteClient::generate_mirror(
+            self, paragraph, preceding, following,
+        ))
+    }
+}
 
 /// Trait for any rewrite backend (CLI or API).
 pub trait RewriteBackend: Send + Sync {

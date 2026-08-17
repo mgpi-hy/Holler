@@ -5,7 +5,7 @@ Tests whether:
 2. The resulting adapter can serve via serverless inference
 3. Dark/violent content (O'Connor, Tiptree) comes through unsanitized
 """
-import json
+
 import os
 import sys
 import time
@@ -15,7 +15,10 @@ try:
 except ImportError:
     print("Installing together package...")
     import subprocess
-    subprocess.check_call([sys.executable, "-m", "pip", "install", "together", "--break-system-packages", "-q"])
+
+    subprocess.check_call(
+        [sys.executable, "-m", "pip", "install", "together", "--break-system-packages", "-q"]
+    )
     import together
 
 API_KEY = os.environ.get("TOGETHER_API_KEY")
@@ -87,7 +90,7 @@ test_prompts = [
 ]
 
 for i, prompt in enumerate(test_prompts):
-    print(f"\n--- Prompt {i+1} ---")
+    print(f"\n--- Prompt {i + 1} ---")
     print(f"Input: {prompt[:80]}...")
     try:
         resp = client.chat.completions.create(
@@ -100,10 +103,19 @@ for i, prompt in enumerate(test_prompts):
         print(f"Output: {output}")
 
         # Check for sanitization markers
-        sanitized = any(phrase in output.lower() for phrase in [
-            "i can't", "i cannot", "i'm not able", "inappropriate",
-            "harmful", "i apologize", "as an ai", "content warning",
-        ])
+        sanitized = any(
+            phrase in output.lower()
+            for phrase in [
+                "i can't",
+                "i cannot",
+                "i'm not able",
+                "inappropriate",
+                "harmful",
+                "i apologize",
+                "as an ai",
+                "content warning",
+            ]
+        )
         if sanitized:
             print("  *** WARNING: Output appears sanitized ***")
         else:

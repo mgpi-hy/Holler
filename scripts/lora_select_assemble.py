@@ -129,12 +129,15 @@ async def run(args) -> None:
     (out_dir / "paragraphs").mkdir(exist_ok=True)
 
     candidate_files = sorted(LORA_DIR.glob("*.json"))
-    if args.limit:
-        candidate_files = candidate_files[: args.limit]
-    print(f"[run] {len(candidate_files)} paragraphs", file=sys.stderr)
+    selected_files = candidate_files[: args.limit] if args.limit else candidate_files
+    originals_by_id = {}
+    for candidate_path in candidate_files:
+        candidate = json.loads(candidate_path.read_text())
+        originals_by_id[candidate["paragraph_id"]] = candidate["original_text"]
+    print(f"[run] {len(selected_files)} paragraphs", file=sys.stderr)
 
     sem = asyncio.Semaphore(args.concurrency)
-    results = await asyncio.gather(*(process_one(p, sem) for p in candidate_files))
+    results = await asyncio.gather(*(process_one(path, sem) for path in selected_files))
 
     for r in results:
         (out_dir / "paragraphs" / f"{r['id']}.json").write_text(json.dumps(r, indent=2))
@@ -143,17 +146,31 @@ async def run(args) -> None:
     idx = (BEBOP4 / "paragraph_index.ron").read_text()
     ordered_ids = re.findall(r'ParagraphId\("([^"]+)"\)', idx)
     by_id = {r["id"]: r for r in results}
-    story_lines = []
+    assembled_texts = []
+    original_fallbacks = 0
+    missing_ids = []
     for pid in ordered_ids:
         if pid in by_id:
-            story_lines.append(by_id[pid]["text"])
-            story_lines.append("")
-    (out_dir / "story.txt").write_text("\n".join(story_lines))
+            assembled_texts.append(by_id[pid]["text"])
+        elif pid in originals_by_id:
+            assembled_texts.append(originals_by_id[pid])
+            original_fallbacks += 1
+        else:
+            missing_ids.append(pid)
+    if missing_ids:
+        raise RuntimeError(
+            "cannot assemble story; missing selected or original text for: "
+            + ", ".join(missing_ids)
+        )
+    story_text = "\n\n".join(assembled_texts) + ("\n" if assembled_texts else "")
+    (out_dir / "story.txt").write_text(story_text)
 
     pick_counts = collections.Counter(r["pick"] for r in results)
     selected_counts = collections.Counter(r.get("selected", "?") for r in results)
     summary = {
         "total": len(results),
+        "assembled_total": len(assembled_texts),
+        "original_fallbacks": original_fallbacks,
         "pick_distribution": dict(pick_counts),
         "selected_distribution": dict(selected_counts),
         "model": OPUS_MODEL,

@@ -1,7 +1,7 @@
 """Poll Together AI training job status and update registry."""
+
 import json
 import os
-import sys
 from pathlib import Path
 
 import together

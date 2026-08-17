@@ -1,6 +1,8 @@
 use crate::harness::HollerError;
 use crate::ledger::Ledger;
-use crate::types::{Character, Motif, PlotScaffold, Scene, SceneId, StoryFacts, StoryMap, StoryMetadata, Thread};
+use crate::types::{
+    Character, Motif, PlotScaffold, Scene, SceneId, StoryFacts, StoryMap, StoryMetadata, Thread,
+};
 
 use super::types::ParagraphPlan;
 

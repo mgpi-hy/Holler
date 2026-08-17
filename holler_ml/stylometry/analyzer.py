@@ -96,6 +96,7 @@ def _get_nlp():
 # Syllable counting
 # ---------------------------------------------------------------------------
 
+
 def _syllable_fallback(word: str) -> int:
     """Count syllables by vowel clusters for words not in CMUdict."""
     word = word.lower().strip()
@@ -131,6 +132,7 @@ def _count_syllables(word: str) -> int:
 # Tree depth helper
 # ---------------------------------------------------------------------------
 
+
 def _tree_depth(token) -> int:
     """Recursive depth of a parse tree rooted at token."""
     children = list(token.children)
@@ -142,6 +144,7 @@ def _tree_depth(token) -> int:
 # ---------------------------------------------------------------------------
 # Dependency distance
 # ---------------------------------------------------------------------------
+
 
 def _mean_dep_distance(doc) -> float:
     non_root = [t for t in doc if t.dep_ != "ROOT"]
@@ -227,6 +230,7 @@ def _lex_richness_features(text: str) -> dict[str, float]:
 # Readability helpers (TextDescriptives fallback)
 # ---------------------------------------------------------------------------
 
+
 def _fk_grade(text: str, doc) -> float:
     """Flesch-Kincaid grade level from TextDescriptives or manual formula."""
     try:
@@ -278,6 +282,7 @@ def _coleman_liau(text: str, doc) -> float:
 # Core analysis function
 # ---------------------------------------------------------------------------
 
+
 def _sanitize(val: float) -> float:
     """Replace NaN/Inf with 0.0."""
     if not math.isfinite(val):
@@ -311,7 +316,7 @@ def analyze_paragraph(text: str) -> list[float]:
     sent_lengths = [len([t for t in s if not t.is_space]) for s in sentences]
 
     # Filter out empty sentences
-    sent_lengths = [l for l in sent_lengths if l > 0]
+    sent_lengths = [length for length in sent_lengths if length > 0]
     if not sent_lengths:
         return zeros
 
@@ -343,9 +348,7 @@ def analyze_paragraph(text: str) -> list[float]:
     # Subordination ratio
     all_tokens = [t for t in doc if not t.is_space]
     n_tokens = len(all_tokens)
-    subord_count = sum(
-        1 for t in all_tokens if t.dep_ in ("mark",) or t.pos_ == "SCONJ"
-    )
+    subord_count = sum(1 for t in all_tokens if t.dep_ in ("mark",) or t.pos_ == "SCONJ")
     subordination_ratio = subord_count / n_tokens if n_tokens > 0 else 0.0
 
     # Clause count per sentence

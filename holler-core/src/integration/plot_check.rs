@@ -129,9 +129,7 @@ pub async fn run_plot_check(
 fn five_commandments(story_map: &StoryMap) -> Option<PlotCheckFailure> {
     // Stale-run guard: no plot_scaffold means outliner hasn't assigned spine
     // roles yet; skip validation entirely rather than reporting all 6 missing.
-    if story_map.plot_scaffold.is_none() {
-        return None; // pre-rework story map; spine validation N/A
-    }
+    story_map.plot_scaffold.as_ref()?;
     let has_any_spine = story_map.scenes.iter().any(|s| {
         matches!(
             s.scene_role,
@@ -593,9 +591,8 @@ async fn run_llm_judge(
 
     let response = harness.complete(&request, &call_context).await?;
     let json_text = extract_json_object(&response.text).unwrap_or(&response.text);
-    let value: serde_json::Value = serde_json::from_str(json_text).map_err(|e| {
-        HollerError::Pipeline(format!("judge returned unparseable JSON: {}", e))
-    })?;
+    let value: serde_json::Value = serde_json::from_str(json_text)
+        .map_err(|e| HollerError::Pipeline(format!("judge returned unparseable JSON: {}", e)))?;
 
     let verdict_str = value
         .get("verdict")
@@ -617,7 +614,11 @@ async fn run_llm_judge(
 // Character is referenced via CharacterRole filtering above; CausalConnector
 // would be used if we did an LLM judge pass on causal chain semantics.
 #[allow(dead_code)]
-fn _referenced_types() -> (Option<CausalConnector>, Option<DesireType>, Option<Character>) {
+fn _referenced_types() -> (
+    Option<CausalConnector>,
+    Option<DesireType>,
+    Option<Character>,
+) {
     (None, None, None)
 }
 
@@ -766,10 +767,8 @@ mod tests {
 
     #[test]
     fn and_then_detector_flags_missing_connector() {
-        let mut map = make_story_map_with_scenes(vec![
-            SceneRole::Inciting,
-            SceneRole::Complication,
-        ]);
+        let mut map =
+            make_story_map_with_scenes(vec![SceneRole::Inciting, SceneRole::Complication]);
         map.scenes[1].causal_connector = None;
         let f = and_then_detector(&map).expect("should fail");
         assert!(f.message.contains("causal_connector"));

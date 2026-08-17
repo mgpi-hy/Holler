@@ -58,7 +58,11 @@ pub struct OpenAiCompatibleClient {
 impl OpenAiCompatibleClient {
     pub fn new(base_url: String, api_key: Option<String>) -> Self {
         Self {
-            http: Client::new(),
+            http: Client::builder()
+                .connect_timeout(std::time::Duration::from_secs(10))
+                .timeout(std::time::Duration::from_secs(300))
+                .build()
+                .expect("valid HTTP client configuration"),
             base_url,
             api_key,
         }
@@ -140,6 +144,11 @@ impl ModelClient for OpenAiCompatibleClient {
             .first()
             .map(|choice| choice.message.content.clone())
             .unwrap_or_default();
+        if text.trim().is_empty() {
+            return Err(HollerError::Pipeline(
+                "OpenAI-compatible backend returned an empty completion".to_string(),
+            ));
+        }
 
         Ok(CompletionResponse {
             token_count: TokenCount {

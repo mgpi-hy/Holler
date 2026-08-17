@@ -99,6 +99,7 @@ mod tests {
         registers.insert(
             "spare".to_string(),
             RegisterConfig {
+                description: None,
                 model: ModelId::from("qwen-2b"),
                 lora: LoraId::from("spare-lora"),
                 candidates: 3,
@@ -109,6 +110,7 @@ mod tests {
         registers.insert(
             "dense".to_string(),
             RegisterConfig {
+                description: None,
                 model: ModelId::from("qwen-4b"),
                 lora: LoraId::from("dense-lora"),
                 candidates: 2,
@@ -215,6 +217,27 @@ mod tests {
         assert!(
             prompt.contains("Spare register"),
             "prompt should include the spare register description, got: {prompt}"
+        );
+    }
+
+    #[tokio::test]
+    async fn routing_uses_discovered_register_description() {
+        let mut config = test_register_map().registers["dense"].clone();
+        config.description = Some("High clause depth with restrained punctuation.".to_string());
+        let request = routing::build_revision_request(
+            "The fire burned.",
+            "dynamic-register",
+            &config,
+            &Scene::default(),
+            &StoryMetadata::default(),
+            None,
+        );
+        assert!(
+            request
+                .system_prompt
+                .as_deref()
+                .unwrap()
+                .starts_with("High clause depth with restrained punctuation.")
         );
     }
 

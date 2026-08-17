@@ -42,8 +42,8 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::frames::classifier::resolve_frame_for_run;
 use crate::frames::FrameId;
+use crate::frames::classifier::resolve_frame_for_run;
 use crate::harness::{Harness, HollerError};
 use crate::integration::runner::RunConfig;
 use crate::types::ModelId;

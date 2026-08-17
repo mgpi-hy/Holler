@@ -1,0 +1,40 @@
+schema_version = 1
+stages = ["corpus-export", "split", "stylometry"]
+
+[workspace]
+root = "."
+run_dir = "run-output"
+
+[models]
+embedding_revision = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+synthesis_model = "claude-opus-4-1-20250805"
+beat_model = "claude-opus-4-1-20250805"
+training_model = "Qwen/Qwen3.5-27B"
+
+[registers]
+minimum_examples = 10
+
+[training]
+base_model = "Qwen/Qwen3.5-27B"
+minimum_examples_per_register = 10
+
+[external]
+synthesis = false
+submit_training = false
+deploy = false
+paid_validation = false
+
+[stage.corpus-export]
+command = ["{python}", "write_artifact.py", "run-output/corpus-export.json", "source.txt"]
+inputs = ["source.txt"]
+outputs = ["run-output/corpus-export.json"]
+
+[stage.split]
+command = ["{python}", "write_artifact.py", "run-output/split-manifest.jsonl", "run-output/corpus-export.json"]
+inputs = ["run-output/corpus-export.json"]
+outputs = ["run-output/split-manifest.jsonl"]
+
+[stage.stylometry]
+command = ["{python}", "write_artifact.py", "run-output/stylometry.json", "run-output/corpus-export.json", "run-output/split-manifest.jsonl"]
+inputs = ["run-output/corpus-export.json", "run-output/split-manifest.jsonl"]
+outputs = ["run-output/stylometry.json"]

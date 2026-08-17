@@ -449,13 +449,9 @@ mod tests {
             "motifs": []
         }"#;
 
-        let story_map = outliner::parse_story_map(
-            json,
-            "Something happens.",
-            1000,
-            &["spare".to_string()],
-        )
-        .unwrap();
+        let story_map =
+            outliner::parse_story_map(json, "Something happens.", 1000, &["spare".to_string()])
+                .unwrap();
 
         assert_eq!(story_map.scenes[0].scene_role, SceneRole::Unassigned);
     }
@@ -483,13 +479,9 @@ mod tests {
             "motifs": []
         }"#;
 
-        let story_map = outliner::parse_story_map(
-            json,
-            "Something happens.",
-            2000,
-            &["spare".to_string()],
-        )
-        .unwrap();
+        let story_map =
+            outliner::parse_story_map(json, "Something happens.", 2000, &["spare".to_string()])
+                .unwrap();
 
         // Climax is unaffected
         assert_eq!(story_map.scenes[0].estimated_paragraphs, 4);
@@ -563,13 +555,9 @@ mod tests {
             "motifs": []
         }"#;
 
-        let story_map = outliner::parse_story_map(
-            json,
-            "Something happens.",
-            2000,
-            &["spare".to_string()],
-        )
-        .unwrap();
+        let story_map =
+            outliner::parse_story_map(json, "Something happens.", 2000, &["spare".to_string()])
+                .unwrap();
 
         assert_eq!(story_map.scenes.len(), 1);
         assert!(
@@ -594,13 +582,9 @@ mod tests {
             "motifs": []
         }"#;
 
-        let story_map = outliner::parse_story_map(
-            json,
-            "Something happens.",
-            1000,
-            &["spare".to_string()],
-        )
-        .unwrap();
+        let story_map =
+            outliner::parse_story_map(json, "Something happens.", 1000, &["spare".to_string()])
+                .unwrap();
 
         assert_eq!(
             story_map.scenes[0].estimated_paragraphs, 1,

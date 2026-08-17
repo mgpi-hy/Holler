@@ -18,7 +18,9 @@ const DUP_SENTENCE_MIN_WORDS: usize = 12;
 
 /// Tokens that count as clean paragraph terminators. A paragraph ending
 /// on none of these, and not a closing quote of dialogue, is flagged.
-const TERMINAL_PUNCT: &[char] = &['.', '!', '?', '"', '\u{201D}', '\u{2019}', ')', ']', '\u{2026}'];
+const TERMINAL_PUNCT: &[char] = &[
+    '.', '!', '?', '"', '\u{201D}', '\u{2019}', ')', ']', '\u{2026}',
+];
 
 /// Run the artifact checker over the assembled story. Returns one
 /// synthetic ReaderFeedback so the findings flow through the normal
@@ -144,9 +146,7 @@ fn split_sentences(text: &str) -> Vec<String> {
 
         // Sentence ends when terminal punctuation is followed by whitespace
         // or end-of-string. Handles "word. Word" and "word." at end.
-        if matches!(c, '.' | '!' | '?')
-            && (i + 1 >= chars.len() || chars[i + 1].is_whitespace())
-        {
+        if matches!(c, '.' | '!' | '?') && (i + 1 >= chars.len() || chars[i + 1].is_whitespace()) {
             let trimmed = current.trim().to_string();
             if !trimmed.is_empty() {
                 sentences.push(trimmed);
@@ -237,7 +237,8 @@ mod tests {
 
     #[test]
     fn flags_repeated_long_sentence() {
-        let sentence = "The coroner's door stayed closed and the light beneath it did not change all night.";
+        let sentence =
+            "The coroner's door stayed closed and the light beneath it did not change all night.";
         let paragraphs = make_paragraphs(&[
             &format!("{} She kept typing.", sentence),
             &format!("She stood up. {} She sat back down.", sentence),
@@ -255,7 +256,8 @@ mod tests {
 
     #[test]
     fn flags_trailing_comma_truncation() {
-        let paragraphs = make_paragraphs(&["She opened the envelope and took out the cover sheet,"]);
+        let paragraphs =
+            make_paragraphs(&["She opened the envelope and took out the cover sheet,"]);
         let issues = check_truncation(&paragraphs);
         assert_eq!(issues.len(), 1);
     }

@@ -19,6 +19,8 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ron = "0.8"
 futures = "0.3"
 chrono = { version = "0.4", features = ["serde"] }
+sha2 = "0.10"
+tempfile = "3"
 
 [dev-dependencies]
 pretty_assertions = "1"

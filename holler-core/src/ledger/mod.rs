@@ -5,6 +5,8 @@ mod story_facts;
 mod story_map;
 
 #[cfg(test)]
+mod atomic_tests;
+#[cfg(test)]
 mod tests;
 
 use std::path::{Path, PathBuf};
@@ -20,9 +22,19 @@ pub(crate) async fn atomic_write(path: &Path, data: &str) -> std::io::Result<()>
     let path = path.to_owned();
     let data = data.to_owned();
     tokio::task::spawn_blocking(move || {
-        let tmp = path.with_extension("tmp");
-        std::fs::write(&tmp, &data)?;
-        std::fs::rename(&tmp, &path)?;
+        use std::io::Write;
+
+        let parent = path.parent().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::InvalidInput,
+                format!("atomic-write target has no parent: {}", path.display()),
+            )
+        })?;
+        std::fs::create_dir_all(parent)?;
+        let mut tmp = tempfile::NamedTempFile::new_in(parent)?;
+        tmp.write_all(data.as_bytes())?;
+        tmp.as_file().sync_all()?;
+        tmp.persist(&path).map_err(|error| error.error)?;
         Ok(())
     })
     .await

@@ -1,8 +1,10 @@
 """Run v2 LoRAs on v1 story paragraphs, then kill endpoints."""
-import re
-import json
-import time
+
 import concurrent.futures
+import json
+import os
+import re
+import time
 from pathlib import Path
 
 import together
@@ -84,10 +86,19 @@ for ron_file in sorted(PARA_DIR.glob("*.ron")):
         paragraphs.append({"id": para_id, "text": text})
 
 # Pick 6 evenly spread paragraphs (don't run all 24 x 4 = 96 calls)
-indices = [0, len(paragraphs)//5, 2*len(paragraphs)//5, 3*len(paragraphs)//5, 4*len(paragraphs)//5, len(paragraphs)-1]
+indices = [
+    0,
+    len(paragraphs) // 5,
+    2 * len(paragraphs) // 5,
+    3 * len(paragraphs) // 5,
+    4 * len(paragraphs) // 5,
+    len(paragraphs) - 1,
+]
 selected = [paragraphs[i] for i in indices if i < len(paragraphs)]
 
-print(f"{len(paragraphs)} paragraphs total, testing {len(selected)} x 4 registers = {len(selected)*4} calls")
+print(
+    f"{len(paragraphs)} paragraphs total, testing {len(selected)} x 4 registers = {len(selected) * 4} calls"
+)
 print("Max 4 concurrent\n")
 
 results = []
@@ -101,7 +112,9 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
     for fut in concurrent.futures.as_completed(futures):
         p, reg = futures[fut]
         transformed = fut.result()
-        results.append({"id": p["id"], "register": reg, "text": p["text"], "transformed": transformed})
+        results.append(
+            {"id": p["id"], "register": reg, "text": p["text"], "transformed": transformed}
+        )
         print(f"  done: {p['id'][:8]}... x {reg}")
 
 # Kill endpoints immediately
@@ -113,8 +126,12 @@ for reg, eid in EP_IDS.items():
 # Sort and write markdown
 results.sort(key=lambda r: (r["id"], REGISTERS.index(r["register"])))
 
-lines = ["# V1 Story x V2 LoRAs: All 4 Registers", "",
-         "6 paragraphs from the v1 story, each transformed by all 4 registers.", ""]
+lines = [
+    "# V1 Story x V2 LoRAs: All 4 Registers",
+    "",
+    "6 paragraphs from the v1 story, each transformed by all 4 registers.",
+    "",
+]
 
 current_id = None
 para_num = 0

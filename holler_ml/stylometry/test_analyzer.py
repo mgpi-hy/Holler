@@ -7,9 +7,9 @@ import pytest
 
 from holler_ml.stylometry.analyzer import (
     FEATURE_NAMES,
+    _syllable_fallback,
     analyze_paragraph,
     analyze_paragraphs,
-    _syllable_fallback,
 )
 
 # ---------------------------------------------------------------------------
@@ -35,6 +35,7 @@ SHORT_BUT_VALID = "The quick brown fox jumped over the lazy dog yesterday mornin
 # ---------------------------------------------------------------------------
 # Feature count and finiteness
 # ---------------------------------------------------------------------------
+
 
 class TestBasicAnalysis:
     def test_feature_count_matches_feature_names(self):
@@ -65,6 +66,7 @@ class TestBasicAnalysis:
 # Short text: all zeros
 # ---------------------------------------------------------------------------
 
+
 class TestShortText:
     def test_very_short_returns_all_zeros(self):
         features = analyze_paragraph(SHORT_TEXT_UNDER_5)
@@ -84,6 +86,7 @@ class TestShortText:
 # ---------------------------------------------------------------------------
 # Single sentence: variance features are 0.0
 # ---------------------------------------------------------------------------
+
 
 class TestSingleSentence:
     def test_sentence_length_variance_is_zero(self):
@@ -109,6 +112,7 @@ class TestSingleSentence:
 # ---------------------------------------------------------------------------
 # Syllable fallback
 # ---------------------------------------------------------------------------
+
 
 class TestSyllableFallback:
     def test_simple_words(self):
@@ -145,6 +149,7 @@ class TestSyllableFallback:
 # ---------------------------------------------------------------------------
 # Output JSON schema
 # ---------------------------------------------------------------------------
+
 
 class TestOutputSchema:
     def test_analyze_paragraphs_output_schema(self):
@@ -184,6 +189,7 @@ class TestOutputSchema:
 # ---------------------------------------------------------------------------
 # FEATURE_NAMES invariants
 # ---------------------------------------------------------------------------
+
 
 class TestFeatureNames:
     def test_no_duplicates(self):

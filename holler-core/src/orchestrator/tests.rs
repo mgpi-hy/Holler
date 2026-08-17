@@ -271,14 +271,69 @@ mod tests {
     #[tokio::test]
     async fn recovery_reset_clears_everything() {
         let mut recovery = RecoveryState::default();
-        let id = ParagraphId::from("p_001");
-
-        recovery.record_failure(&id, "error", 1);
+        let id = ParagraphId::from("p1");
+        recovery.record_failure(&id, "error", 0);
         assert!(recovery.is_skipped(&id));
 
         recovery.reset();
         assert!(!recovery.is_skipped(&id));
         assert_eq!(recovery.failure_count(&id), 0);
+    }
+
+    #[tokio::test]
+    async fn reconcile_registers_ledger_paragraph_missing_from_pipeline_state() {
+        use crate::types::{Annotations, ParagraphRecord, Version, VersionSource};
+        use chrono::Utc;
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut orch = Orchestrator::new(dir.path(), make_test_config());
+        orch.init_project().await.unwrap();
+        let record = ParagraphRecord {
+            id: ParagraphId::from("interrupted"),
+            scene_id: SceneId::from("scene_001"),
+            register: "default".to_string(),
+            is_dialogue: false,
+            is_disposable: false,
+            annotations: Annotations {
+                foreshadowing: vec![],
+                motifs: vec![],
+                purpose: "interrupted test".to_string(),
+            },
+            versions: vec![Version {
+                number: 1,
+                text: "persisted before interruption".to_string(),
+                source: VersionSource::Drafted,
+                timestamp: Utc::now(),
+            }],
+            current_version: 1,
+        };
+        orch.ledger().save_paragraph(&record).await.unwrap();
+        assert!(orch.chunk_state(&record.id).is_none());
+
+        let added = orch.reconcile_chunks_from_ledger().await.unwrap();
+
+        assert_eq!(added, 1);
+        assert_eq!(orch.chunk_state(&record.id), Some(&ChunkState::Drafted));
+        let resumed = Orchestrator::resume(dir.path()).unwrap();
+        assert_eq!(resumed.chunk_state(&record.id), Some(&ChunkState::Drafted));
+    }
+
+    #[tokio::test]
+    async fn record_failure_and_save_survives_process_resume() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut orch = Orchestrator::new(dir.path(), make_test_config());
+        orch.init_project().await.unwrap();
+        let id = ParagraphId::from("draft-retry:scene:0");
+
+        let skipped = orch
+            .record_failure_and_save(&id, "backend down", 3)
+            .await
+            .unwrap();
+
+        assert!(!skipped);
+        let resumed = Orchestrator::resume(dir.path()).unwrap();
+        assert_eq!(resumed.recovery().failure_count(&id), 1);
+        assert_eq!(resumed.recovery().errors.get(&id).unwrap(), "backend down");
     }
 
     // ------- detect_stage_from_chunks -------

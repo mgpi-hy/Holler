@@ -1,4 +1,5 @@
 """UMAP 2D projections for cluster visualization."""
+
 from __future__ import annotations
 
 import sys
@@ -29,8 +30,9 @@ def plot_2d_umap(
     Returns:
         The 2D UMAP coordinates (N x 2) for reuse in interactive plot
     """
-    import umap
     import matplotlib
+    import umap
+
     matplotlib.use("Agg")  # non-interactive backend
     import matplotlib.pyplot as plt
 
@@ -93,10 +95,26 @@ def plot_2d_interactive(
 
     # Use plotly's default color cycle
     colors = [
-        "#1f77b4", "#ff7f0e", "#2ca02c", "#d62728", "#9467bd",
-        "#8c564b", "#e377c2", "#7f7f7f", "#bcbd22", "#17becf",
-        "#aec7e8", "#ffbb78", "#98df8a", "#ff9896", "#c5b0d5",
-        "#c49c94", "#f7b6d2", "#c7c7c7", "#dbdb8d", "#9edae5",
+        "#1f77b4",
+        "#ff7f0e",
+        "#2ca02c",
+        "#d62728",
+        "#9467bd",
+        "#8c564b",
+        "#e377c2",
+        "#7f7f7f",
+        "#bcbd22",
+        "#17becf",
+        "#aec7e8",
+        "#ffbb78",
+        "#98df8a",
+        "#ff9896",
+        "#c5b0d5",
+        "#c49c94",
+        "#f7b6d2",
+        "#c7c7c7",
+        "#dbdb8d",
+        "#9edae5",
     ]
 
     for i, label in enumerate(unique_labels):
@@ -111,19 +129,21 @@ def plot_2d_interactive(
                 hover += f"<br>{snippet}..."
             hover_texts.append(hover)
 
-        fig.add_trace(go.Scatter(
-            x=coords_2d[mask, 0].tolist(),
-            y=coords_2d[mask, 1].tolist(),
-            mode="markers",
-            marker=dict(
-                size=5,
-                color=colors[i % len(colors)],
-                opacity=0.6,
-            ),
-            name=f"Cluster {label}",
-            text=hover_texts,
-            hoverinfo="text",
-        ))
+        fig.add_trace(
+            go.Scatter(
+                x=coords_2d[mask, 0].tolist(),
+                y=coords_2d[mask, 1].tolist(),
+                mode="markers",
+                marker=dict(
+                    size=5,
+                    color=colors[i % len(colors)],
+                    opacity=0.6,
+                ),
+                name=f"Cluster {label}",
+                text=hover_texts,
+                hoverinfo="text",
+            )
+        )
 
     fig.update_layout(
         title=title,
@@ -151,13 +171,16 @@ def generate_all_visualizations(
 
     # Semantic axis
     sem_2d = plot_2d_umap(
-        semantic_embeddings, sem_labels,
+        semantic_embeddings,
+        sem_labels,
         "Semantic Clusters (UMAP 2D)",
         output_dir / "viz_semantic.png",
         metric="cosine",
     )
     plot_2d_interactive(
-        sem_2d, sem_labels, ids,
+        sem_2d,
+        sem_labels,
+        ids,
         "Semantic Clusters (Interactive)",
         output_dir / "viz_semantic.html",
         sample_texts=sample_texts,
@@ -165,13 +188,16 @@ def generate_all_visualizations(
 
     # Stylometric axis
     styl_2d = plot_2d_umap(
-        stylometric_features, styl_labels,
+        stylometric_features,
+        styl_labels,
         "Stylometric Clusters (UMAP 2D)",
         output_dir / "viz_stylometric.png",
         metric="euclidean",
     )
     plot_2d_interactive(
-        styl_2d, styl_labels, ids,
+        styl_2d,
+        styl_labels,
+        ids,
         "Stylometric Clusters (Interactive)",
         output_dir / "viz_stylometric.html",
         sample_texts=sample_texts,

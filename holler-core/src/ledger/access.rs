@@ -26,10 +26,10 @@ impl Ledger {
         let ids = self.paragraph_ids_for_scene(scene_id).await?;
         let mut paragraphs = Vec::new();
         for id in &ids {
-            if let Some(record) = self.get_paragraph(id).await? {
-                if let Some(para) = record.to_paragraph() {
-                    paragraphs.push(para);
-                }
+            if let Some(record) = self.get_paragraph(id).await?
+                && let Some(para) = record.to_paragraph()
+            {
+                paragraphs.push(para);
             }
         }
         Ok(paragraphs)

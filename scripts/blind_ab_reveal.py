@@ -1,5 +1,7 @@
 """Reveal blind A/B picks: read your picks, compare to key, score."""
-import json, re
+
+import json
+import re
 from pathlib import Path
 
 ROOT = Path.home() / "projects/holler/training_data_v3"

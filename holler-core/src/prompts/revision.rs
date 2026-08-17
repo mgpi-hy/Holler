@@ -39,32 +39,7 @@ Use paragraph labels [P1], [P2], etc.";
 
 /// Build the system prompt for LoRA register revision.
 pub fn lora_revision_system(register: &str) -> String {
-    let register_desc = match register {
-        "rhythmic" => "Rhythmic register: prose with strong cadence, parallel constructions, \
-            repetition as structural device, polysyndeton, staccato fragments alternating with \
-            long accumulative sentences. Think literary-speculative's measured pacing, layered-density.",
-        "spare" => "Spare register: stripped-down declarative prose, short sentences, \
-            concrete nouns, active verbs, minimal modification. Data and observation over \
-            interpretation. Think spare-declarative compression, physical-direct prose.",
-        "dialogue" => "Dialogue register: naturalistic speech patterns, attribution integrated \
-            with physical action, subtext carried by what is NOT said. Preserve all quotation \
-            marks and formatting exactly. Do NOT wrap narration in quotes.",
-        "complex" => "Complex register: dense subordinate clauses, Latinate vocabulary, \
-            interior consciousness, multiple embedded perspectives within single sentences. \
-            Think unreliable surfaces, hard-SF's philosophical patience.",
-        "exclamatory" => "Exclamatory register: compressed impact, short sharp sentences, \
-            strong verbs, emotional detonation through restraint then release. \
-            Think O'Connor's grotesque precision, Tiptree's scientific devastation.",
-        _ => "Rewrite to improve prose quality while preserving voice.",
-    };
-    format!(
-        "{}\n\n\
-         Rewrite the following paragraph in this register. \
-         Preserve all meaning, plot content, character actions, and factual details. \
-         The rewritten paragraph must be COMPLETE -- do not truncate or cut short. \
-         Output ONLY the rewritten paragraph, no commentary.",
-        register_desc
-    )
+    holler_common::revision_contract::revision_system(register, None)
 }
 
 /// Build the selection context string for the revision selector (Opus).
@@ -98,17 +73,27 @@ pub fn revision_selection_context(
 /// of the bebop-4 blind A/B work.
 pub fn voice_revision_system(register: &str) -> String {
     let register_spirit = match register {
-        "rhythmic" => "rhythmic register: cadence-led prose, parallel constructions, repetition as \
-            structural device, fragments alternating with longer sentences",
-        "spare" => "spare register: stripped declarative prose, short sentences, concrete nouns, \
-            active verbs, minimal modification, data-and-observation over interpretation",
-        "dialogue" => "dialogue register: naturalistic speech, attribution integrated with action, \
-            subtext carried by what is NOT said. Preserve all quotation marks exactly",
-        "complex" => "complex register: dense subordinate clauses, layered observation, interior \
-            consciousness rendered as the character's own cognition (NOT as narrator commentary)",
-        "exclamatory" => "exclamatory register: compressed impact, short sharp sentences, strong \
+        "rhythmic" => {
+            "rhythmic register: cadence-led prose, parallel constructions, repetition as \
+            structural device, fragments alternating with longer sentences"
+        }
+        "spare" => {
+            "spare register: stripped declarative prose, short sentences, concrete nouns, \
+            active verbs, minimal modification, data-and-observation over interpretation"
+        }
+        "dialogue" => {
+            "dialogue register: naturalistic speech, attribution integrated with action, \
+            subtext carried by what is NOT said. Preserve all quotation marks exactly"
+        }
+        "complex" => {
+            "complex register: dense subordinate clauses, layered observation, interior \
+            consciousness rendered as the character's own cognition (NOT as narrator commentary)"
+        }
+        "exclamatory" => {
+            "exclamatory register: compressed impact, short sharp sentences, strong \
             verbs, restraint-then-release. NOTE: not for procedural-voice protagonists who go \
-            calm under pressure",
+            calm under pressure"
+        }
         _ => "literary fiction, character-voice-led",
     };
     format!(
@@ -168,9 +153,8 @@ pub fn scaffold_revision_constraint(
     let mut out = String::with_capacity(512);
 
     // Story pillars (compact — one line each)
-    let has_pillars = !metadata.desire.is_empty()
-        || !metadata.obstacle.is_empty()
-        || !metadata.stakes.is_empty();
+    let has_pillars =
+        !metadata.desire.is_empty() || !metadata.obstacle.is_empty() || !metadata.stakes.is_empty();
 
     if has_pillars {
         out.push_str("\nSTORY PILLARS: ");
@@ -211,7 +195,10 @@ pub fn scaffold_revision_constraint(
         if has_scene_fields {
             out.push_str("SCENE SCAFFOLD:\n");
             if !scene.goal.is_empty() {
-                out.push_str(&format!("- Goal: {}\n", truncate_revision_field(&scene.goal)));
+                out.push_str(&format!(
+                    "- Goal: {}\n",
+                    truncate_revision_field(&scene.goal)
+                ));
             }
             if !scene.conflict.is_empty() {
                 out.push_str(&format!(
@@ -257,13 +244,8 @@ pub fn lora_revision_system_with_scaffold(
     metadata: &StoryMetadata,
     scaffold: Option<&PlotScaffold>,
 ) -> String {
-    let base = lora_revision_system(register);
     let constraint = scaffold_revision_constraint(scene, metadata, scaffold);
-    if constraint.is_empty() {
-        base
-    } else {
-        format!("{}{}", base, constraint)
-    }
+    holler_common::revision_contract::revision_system(register, Some(&constraint))
 }
 
 /// Truncate a scaffold field string to 200 chars for revision prompts
@@ -375,8 +357,7 @@ mod tests {
         let constraint = scaffold_revision_constraint(&scene, &metadata, Some(&scaffold));
 
         assert!(
-            constraint.contains("controlling_idea")
-                || constraint.contains("Silence destroys"),
+            constraint.contains("controlling_idea") || constraint.contains("Silence destroys"),
             "should include controlling idea, got: {constraint}"
         );
     }
@@ -391,7 +372,8 @@ mod tests {
         let metadata = make_test_metadata();
         let scaffold = make_test_scaffold();
 
-        let prompt = lora_revision_system_with_scaffold("spare", &scene, &metadata, Some(&scaffold));
+        let prompt =
+            lora_revision_system_with_scaffold("spare", &scene, &metadata, Some(&scaffold));
 
         // Scene Swain fields — labels from scaffold_revision_constraint
         assert!(

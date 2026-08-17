@@ -7,7 +7,7 @@ use holler_common::types::*;
 use holler_corpus::chunker::ChunkerConfig;
 use holler_corpus::ingest::{
     Ingestor, detect_format, directory::DirectoryIngestor, gutenberg::GutenbergIngestor,
-    plain_text::PlainTextIngestor,
+    make_corpus_id, plain_text::PlainTextIngestor,
 };
 use holler_corpus::store::CorpusStore;
 
@@ -45,6 +45,31 @@ enum Commands {
         #[arg(long, default_value = "unknown")]
         license: String,
 
+        /// Explicit rights basis used by HOOT policy checks. No value is
+        /// inferred from the free-form license label.
+        #[arg(long, value_enum, default_value = "unknown")]
+        rights_basis: CliRightsBasis,
+
+        /// URL for the license or other rights evidence.
+        #[arg(long)]
+        license_url: Option<String>,
+
+        /// Whether redistribution is explicitly allowed by the supplied basis.
+        #[arg(long)]
+        redistribution_allowed: Option<bool>,
+
+        /// Whether commercial use is explicitly allowed by the supplied basis.
+        #[arg(long)]
+        commercial_use_allowed: Option<bool>,
+
+        /// Jurisdiction relevant to a statutory-exception assertion.
+        #[arg(long)]
+        rights_jurisdiction: Option<String>,
+
+        /// Path or identifier for evidence supporting the rights assertion.
+        #[arg(long)]
+        rights_evidence: Option<String>,
+
         /// Maximum words per paragraph chunk (splits long paragraphs at sentence boundaries).
         #[arg(long, default_value_t = 1000)]
         max_words: usize,
@@ -74,6 +99,29 @@ enum Commands {
         #[arg(long, default_value = "./corpus")]
         corpus_dir: PathBuf,
     },
+
+    /// Export versioned, provenance-complete JSONL for HOOT.
+    ExportManifest {
+        /// Output JSONL file path.
+        output: PathBuf,
+
+        /// Corpus storage directory.
+        #[arg(long, default_value = "./corpus")]
+        corpus_dir: PathBuf,
+    },
+
+    /// Export both the legacy analysis JSON and provenance-complete HOOT JSONL.
+    ExportBundle {
+        /// Legacy [{id,text}] JSON used by existing analysis tools.
+        legacy_output: PathBuf,
+
+        /// Versioned provenance-complete JSONL used for splitting and mirrors.
+        manifest_output: PathBuf,
+
+        /// Corpus storage directory.
+        #[arg(long, default_value = "./corpus")]
+        corpus_dir: PathBuf,
+    },
 }
 
 #[derive(Clone, ValueEnum)]
@@ -81,6 +129,27 @@ enum CliFormat {
     Plain,
     Gutenberg,
     Directory,
+}
+
+#[derive(Clone, ValueEnum)]
+enum CliRightsBasis {
+    PublicDomain,
+    Licensed,
+    UserOwned,
+    StatutoryException,
+    Unknown,
+}
+
+impl From<CliRightsBasis> for RightsBasis {
+    fn from(value: CliRightsBasis) -> Self {
+        match value {
+            CliRightsBasis::PublicDomain => Self::PublicDomain,
+            CliRightsBasis::Licensed => Self::Licensed,
+            CliRightsBasis::UserOwned => Self::UserOwned,
+            CliRightsBasis::StatutoryException => Self::StatutoryException,
+            CliRightsBasis::Unknown => Self::Unknown,
+        }
+    }
 }
 
 fn main() {
@@ -101,6 +170,12 @@ fn main() {
             format,
             source_url,
             license,
+            rights_basis,
+            license_url,
+            redistribution_allowed,
+            commercial_use_allowed,
+            rights_jurisdiction,
+            rights_evidence,
             corpus_dir,
             max_words,
             min_words,
@@ -143,14 +218,33 @@ fn main() {
 
             let n = paragraphs.len();
 
+            for paragraph in &paragraphs {
+                if store.has_hash(&paragraph.text_hash).unwrap_or(false) {
+                    tracing::warn!(
+                        paragraph_id = %paragraph.id,
+                        text_hash = %paragraph.text_hash,
+                        "duplicate paragraph content already exists in corpus"
+                    );
+                }
+            }
+
             let entry = CorpusEntry {
-                id: CorpusId::new(),
+                id: make_corpus_id(&author, &work),
                 author: author.clone(),
                 work: work.clone(),
                 source: CorpusSource {
                     path: path.display().to_string(),
                     url: source_url,
                     license,
+                    rights: RightsMetadata {
+                        basis: rights_basis.into(),
+                        license_id: None,
+                        license_url,
+                        redistribution_allowed,
+                        commercial_use_allowed,
+                        jurisdiction: rights_jurisdiction,
+                        evidence_reference: rights_evidence,
+                    },
                     date_ingested: Utc::now(),
                     format: ingest_format,
                 },
@@ -195,6 +289,50 @@ fn main() {
                 std::process::exit(1);
             });
             println!("Exported {} paragraphs to {}", count, output.display());
+        }
+
+        Commands::ExportManifest { output, corpus_dir } => {
+            let store = CorpusStore::new(&corpus_dir);
+            let count = store.export_manifest_jsonl(&output).unwrap_or_else(|e| {
+                eprintln!("Error exporting manifest: {}", e);
+                std::process::exit(1);
+            });
+            println!(
+                "Exported {} provenance records to {}",
+                count,
+                output.display()
+            );
+        }
+
+        Commands::ExportBundle {
+            legacy_output,
+            manifest_output,
+            corpus_dir,
+        } => {
+            let store = CorpusStore::new(&corpus_dir);
+            let manifest_count = store
+                .export_manifest_jsonl(&manifest_output)
+                .unwrap_or_else(|e| {
+                    eprintln!("Error exporting provenance manifest: {}", e);
+                    std::process::exit(1);
+                });
+            let legacy_count = store.export_json(&legacy_output).unwrap_or_else(|e| {
+                eprintln!("Error exporting legacy analysis JSON: {}", e);
+                std::process::exit(1);
+            });
+            if manifest_count != legacy_count {
+                eprintln!(
+                    "Error: export count mismatch (manifest {}, legacy {})",
+                    manifest_count, legacy_count
+                );
+                std::process::exit(1);
+            }
+            println!(
+                "Exported {} paragraphs to {} and {}",
+                manifest_count,
+                legacy_output.display(),
+                manifest_output.display()
+            );
         }
     }
 }

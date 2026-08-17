@@ -1,9 +1,10 @@
 """Test all 4 LoRA adapters against the Room Temperature story paragraphs."""
+
+import concurrent.futures
 import json
 import os
 import re
 import sys
-import concurrent.futures
 from pathlib import Path
 
 import together
@@ -27,34 +28,47 @@ SYSTEM_PROMPT_TEMPLATE = (
 )
 
 # Read the Room Temperature story from the first pipeline run output
-STORY_FILE = Path(sys.argv[1]) if len(sys.argv) > 1 else Path(
-    r"C:\Users\Jessh\AppData\Local\Temp\claude\C--Users-Jessh"
-    r"\026817c4-5f05-4bea-bacd-461e6a816d19\tasks\bvz8m7g37.output"
+STORY_FILE = (
+    Path(sys.argv[1])
+    if len(sys.argv) > 1
+    else Path(
+        r"C:\Users\Jessh\AppData\Local\Temp\claude\C--Users-Jessh"
+        r"\026817c4-5f05-4bea-bacd-461e6a816d19\tasks\bvz8m7g37.output"
+    )
 )
 
 raw = STORY_FILE.read_text(encoding="utf-8")
 
 # Strip ANSI codes and log lines, extract story body after "---"
-raw = re.sub(r'\x1b\[[0-9;]*m', '', raw)
+raw = re.sub(r"\x1b\[[0-9;]*m", "", raw)
 story_start = raw.find("---")
 if story_start >= 0:
-    story_text = raw[story_start + 3:].strip()
+    story_text = raw[story_start + 3 :].strip()
 else:
     story_text = raw.strip()
 
 # Split into paragraphs (double newline separated, skip headers/short lines)
 paragraphs = [
-    p.strip() for p in story_text.split("\n\n")
+    p.strip()
+    for p in story_text.split("\n\n")
     if len(p.strip()) > 80 and not p.strip().startswith("#") and not p.strip().startswith(">")
 ]
 
 # Pick 5 representative paragraphs spread across the story
-indices = [0, len(paragraphs)//4, len(paragraphs)//2, 3*len(paragraphs)//4, len(paragraphs)-1]
+indices = [
+    0,
+    len(paragraphs) // 4,
+    len(paragraphs) // 2,
+    3 * len(paragraphs) // 4,
+    len(paragraphs) - 1,
+]
 selected = [(i, paragraphs[i]) for i in indices if i < len(paragraphs)]
 
 print(f"Story: {len(paragraphs)} paragraphs total")
-print(f"Testing {len(selected)} paragraphs x {len(ADAPTERS)} registers = {len(selected) * len(ADAPTERS)} calls")
-print(f"Max 4 concurrent calls\n")
+print(
+    f"Testing {len(selected)} paragraphs x {len(ADAPTERS)} registers = {len(selected) * len(ADAPTERS)} calls"
+)
+print("Max 4 concurrent calls\n")
 
 
 def call_lora(register: str, adapter_id: str, text: str) -> str:
@@ -86,12 +100,14 @@ with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
     for fut in concurrent.futures.as_completed(futures):
         para_idx, reg_name, para_text = futures[fut]
         result_text = fut.result()
-        results.append({
-            "paragraph_index": para_idx,
-            "register": reg_name,
-            "original": para_text[:200] + "..." if len(para_text) > 200 else para_text,
-            "transformed": result_text[:300] + "..." if len(result_text) > 300 else result_text,
-        })
+        results.append(
+            {
+                "paragraph_index": para_idx,
+                "register": reg_name,
+                "original": para_text[:200] + "..." if len(para_text) > 200 else para_text,
+                "transformed": result_text[:300] + "..." if len(result_text) > 300 else result_text,
+            }
+        )
         print(f"  done: para {para_idx} x {reg_name}")
 
 # Sort by paragraph index then register

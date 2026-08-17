@@ -24,16 +24,40 @@ from typing import Any
 
 import numpy as np
 
-
 HOLLER_ROOT = Path(__file__).resolve().parent.parent
+if str(HOLLER_ROOT) not in sys.path:
+    sys.path.insert(0, str(HOLLER_ROOT))
 EMB_PATH = HOLLER_ROOT / "embedding_v2_output" / "embeddings.npy"
 IDS_PATH = HOLLER_ROOT / "embedding_v2_output" / "ids.json"
+EMBED_MANIFEST_PATH = HOLLER_ROOT / "embedding_v2_output" / "manifest.json"
 CLUSTERS_PATH = HOLLER_ROOT / "clustering_v2_output_sweep" / "cluster_assignments.json"
 REPORT_PATH = HOLLER_ROOT / "clustering_v2_output_sweep" / "register_report.txt"
 CORPUS_PATH = HOLLER_ROOT / "corpus_v2_export.json"
 
-EMBED_MODEL = "sentence-transformers/all-MiniLM-L6-v2"
 OPUS_MODEL = "claude-opus-4-7"
+
+
+def verify_embedding_artifacts() -> dict[str, Any]:
+    """Refuse legacy/stale corpus embeddings without pinned provenance."""
+    from holler_ml.embedding.model_store import load_lock, sha256_file
+
+    lock = load_lock()
+    if not EMBED_MANIFEST_PATH.is_file():
+        raise RuntimeError(
+            f"missing {EMBED_MANIFEST_PATH}; regenerate corpus embeddings with "
+            "`python -m holler_ml.embedding` before stylometric derivation"
+        )
+    manifest = json.loads(EMBED_MANIFEST_PATH.read_text(encoding="utf-8"))
+    model = manifest.get("model", {})
+    if model.get("id") != lock.model_id or model.get("revision") != lock.revision:
+        raise RuntimeError("corpus embedding model does not match models/embedding/manifest.toml")
+    if manifest.get("embedding", {}).get("dimension") != lock.dimension:
+        raise RuntimeError("corpus embedding dimension does not match the locked model")
+    for name, path in (("embeddings.npy", EMB_PATH), ("ids.json", IDS_PATH)):
+        expected = manifest.get("outputs", {}).get(name, {}).get("sha256")
+        if not isinstance(expected, str) or not path.is_file() or sha256_file(path) != expected:
+            raise RuntimeError(f"corpus embedding artifact failed manifest verification: {path}")
+    return manifest
 
 
 def parse_ron_paragraph(path: Path) -> dict[str, Any]:
@@ -74,6 +98,7 @@ def parse_register_report(path: Path) -> dict[str, dict[str, Any]]:
 
 class RetrievalIndex:
     def __init__(self) -> None:
+        verify_embedding_artifacts()
         print(f"[index] loading embeddings from {EMB_PATH}", file=sys.stderr)
         self.embeddings = np.load(EMB_PATH)  # (24802, 384) float32
         self.embeddings_norm = self.embeddings / (
@@ -83,7 +108,7 @@ class RetrievalIndex:
             self.ids: list[str] = json.load(f)
         self.id_to_row = {pid: i for i, pid in enumerate(self.ids)}
 
-        print(f"[index] loading cluster assignments", file=sys.stderr)
+        print("[index] loading cluster assignments", file=sys.stderr)
         with open(CLUSTERS_PATH) as f:
             assignments = json.load(f)
         self.id_to_register: dict[str, str] = {}
@@ -100,12 +125,12 @@ class RetrievalIndex:
             if row is not None:
                 self.register_to_rows[reg].append(row)
 
-        print(f"[index] loading corpus text", file=sys.stderr)
+        print("[index] loading corpus text", file=sys.stderr)
         with open(CORPUS_PATH) as f:
             corpus = json.load(f)
         self.id_to_text: dict[str, str] = {e["id"]: e["text"] for e in corpus}
 
-        print(f"[index] parsing register report", file=sys.stderr)
+        print("[index] parsing register report", file=sys.stderr)
         self.register_meta = parse_register_report(REPORT_PATH)
         self.marked_registers: set[str] = {
             name for name, m in self.register_meta.items() if m["features"]
@@ -114,7 +139,7 @@ class RetrievalIndex:
         for reg in self.marked_registers:
             self.marked_rows.update(self.register_to_rows.get(reg, []))
 
-        print(f"[index] computing register centroids", file=sys.stderr)
+        print("[index] computing register centroids", file=sys.stderr)
         self.register_centroid: dict[str, np.ndarray] = {}
         for reg, rows in self.register_to_rows.items():
             if not rows:
@@ -198,9 +223,15 @@ class RetrievalIndex:
         return float(q @ c)
 
 
-def build_prompt(paragraph_text: str, register: str, features: list[str], exemplars: list[str]) -> str:
-    feat_lines = "\n".join(f"  - {f}" for f in features) if features else "  - (no marked features; this is a neutral register — keep the prose unobtrusive and grammatically standard)"
-    exemplar_block = "\n".join(f"[{i+1}] {e}" for i, e in enumerate(exemplars))
+def build_prompt(
+    paragraph_text: str, register: str, features: list[str], exemplars: list[str]
+) -> str:
+    feat_lines = (
+        "\n".join(f"  - {f}" for f in features)
+        if features
+        else "  - (no marked features; this is a neutral register — keep the prose unobtrusive and grammatically standard)"
+    )
+    exemplar_block = "\n".join(f"[{i + 1}] {e}" for i, e in enumerate(exemplars))
     return f"""You are rewriting one paragraph of a literary fiction manuscript.
 
 The current draft:
@@ -275,8 +306,13 @@ async def process_one(
         "outliner_register": para["outliner_register"],
         "target_register": target,
         "distinguishing_features": features,
-        "exemplar_ids": [pid for pid, _ in neighbors[:exemplar_n] if index.id_to_register.get(pid) == target][:exemplar_n],
-        "knn_top10": [{"id": pid, "register": index.id_to_register.get(pid), "sim": s} for pid, s in neighbors[:10]],
+        "exemplar_ids": [
+            pid for pid, _ in neighbors[:exemplar_n] if index.id_to_register.get(pid) == target
+        ][:exemplar_n],
+        "knn_top10": [
+            {"id": pid, "register": index.id_to_register.get(pid), "sim": s}
+            for pid, s in neighbors[:10]
+        ],
         "original_text": text,
         "rewrite_text": rewrite,
         "before_centroid_sim": before_sim,
@@ -322,9 +358,30 @@ async def run(args) -> None:
     print(f"[run] {len(paras)} paragraphs to process", file=sys.stderr)
 
     # Lazy import — heavy
-    print(f"[run] loading embedding model {EMBED_MODEL}", file=sys.stderr)
+    from holler_ml.embedding.model_store import load_lock, resolve
+
+    embed_lock = load_lock()
+    embed_path = resolve()
+    print(
+        f"[run] loading embedding model {embed_lock.model_id}@{embed_lock.revision} "
+        f"from {embed_path}",
+        file=sys.stderr,
+    )
     from sentence_transformers import SentenceTransformer
-    embed_model = SentenceTransformer(EMBED_MODEL)
+
+    embed_model = SentenceTransformer(
+        str(embed_path),
+        local_files_only=True,
+        trust_remote_code=False,
+    )
+    dimension_getter = getattr(embed_model, "get_embedding_dimension", None)
+    if not callable(dimension_getter):
+        dimension_getter = embed_model.get_sentence_embedding_dimension
+    dimension = dimension_getter()
+    if dimension != embed_lock.dimension:
+        raise RuntimeError(
+            f"embedding dimension mismatch: lock={embed_lock.dimension}, model={dimension}"
+        )
 
     index = RetrievalIndex()
 
@@ -363,7 +420,7 @@ async def run(args) -> None:
     successes = [r for r in results if "error" not in r]
     failures = [r for r in results if "error" in r]
     register_counts = collections.Counter(r["target_register"] for r in successes)
-    shifts = [r["shift"] for r in successes if not (r["shift"] is None)]
+    shifts = [r["shift"] for r in successes if r["shift"] is not None]
     summary = {
         "input": str(in_dir),
         "output": str(out_dir),
@@ -377,7 +434,9 @@ async def run(args) -> None:
         "frac_paragraphs_moved_toward_target": (
             float(np.mean([s > 0 for s in shifts])) if shifts else None
         ),
-        "embed_model": EMBED_MODEL,
+        "embed_model": embed_lock.model_id,
+        "embed_model_revision": embed_lock.revision,
+        "embed_model_lock_sha256": embed_lock.digest,
         "opus_model": OPUS_MODEL,
         "knn_k": args.knn_k,
         "exemplar_n": args.exemplar_n,
@@ -387,7 +446,9 @@ async def run(args) -> None:
 
     # Assemble story.txt in scene order
     if ordered_ids:
-        ordered_results = [next((r for r in results if r.get("id") == pid), None) for pid in ordered_ids]
+        ordered_results = [
+            next((r for r in results if r.get("id") == pid), None) for pid in ordered_ids
+        ]
         ordered_results = [r for r in ordered_results if r is not None]
     else:
         ordered_results = results
@@ -406,7 +467,9 @@ async def run(args) -> None:
     for r in ordered_results:
         if "error" in r:
             continue
-        sxs_lines.append(f"\n=== {r['id'][:8]}  outliner={r['outliner_register']}  target={r['target_register']}  shift={r['shift']:+.4f} ===")
+        sxs_lines.append(
+            f"\n=== {r['id'][:8]}  outliner={r['outliner_register']}  target={r['target_register']}  shift={r['shift']:+.4f} ==="
+        )
         sxs_lines.append("--- ORIGINAL ---")
         sxs_lines.append(r["original_text"])
         sxs_lines.append("--- REWRITE ---")
@@ -419,7 +482,9 @@ async def run(args) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--input", default="runs/bebop-4", help="HOLLER run dir, relative to repo root")
-    ap.add_argument("--output", default="runs/bebop-5-stylo", help="output dir, relative to repo root")
+    ap.add_argument(
+        "--output", default="runs/bebop-5-stylo", help="output dir, relative to repo root"
+    )
     ap.add_argument("--concurrency", type=int, default=4, help="max concurrent claude CLI calls")
     ap.add_argument("--knn-k", type=int, default=10)
     ap.add_argument("--exemplar-n", type=int, default=3)

@@ -44,10 +44,10 @@ The binary is `target/release/holler`.
 
 ```bash
 # 1. Create a project directory with a config.
-holler new --project ./my-story --config ./config.ron
+./target/release/holler new --project ./my-story --config ./config.ron
 
 # 2. Run the full pipeline.
-holler run \
+./target/release/holler run \
   --project ./my-story \
   --premise "A cartographer discovers their maps are being edited at night." \
   --target-length 5000 \
@@ -76,7 +76,7 @@ Two config files, both RON:
 - **`config.ron`**: project-level. Passed to `holler new`. Defines registers, default target length, and orchestrator options.
 - **`backends.ron`**: backend routing. Maps pipeline stages to specific model endpoints. Can be overridden per-run with `--backends`. If `--claude-cli` is passed, all stages route through the Claude CLI regardless of this file.
 
-An example `backends.ron` is at `opus-4-7-sans-config.ron` in the repo root.
+Backend routing examples live under `backends/`; for example, `backends/claude-api.ron`. `opus-4-7-sans-config.ron` is a pipeline configuration and is not valid for `--backends`.
 
 ## Key flags
 
@@ -85,7 +85,7 @@ An example `backends.ron` is at `opus-4-7-sans-config.ron` in the repo root.
 - `--claude-cli`: route everything through the Claude CLI (Max subscription billing). Overrides `--backends`.
 - `--skip-revision`: stop paragraphs at the Drafted state (no LoRA pass).
 - `--skip-targeted-revision`: skip the post-critic rewrite pass.
-- `--registers spare,complex,rhythmic,dialogue,exclamatory`: register labels the outliner can assign to scenes. Without this, all scenes use `default`.
+- `--registers spare,complex,rhythmic,dialogue,exclamatory`: override the register labels the outliner can assign. Omitting the flag uses the CLI's built-in register palette; pass `--registers default` to disable register-specific prompting.
 - `--beat-template-path <path>`: JSON beat template from `holler_ml/beats/templates.py`. Outliner plans scenes to land on the template's beat positions.
 - `--pacing-profile-path <path>`: JSON pacing profile. Constrains scene planning to a target pacing shape.
 
@@ -108,7 +108,7 @@ holler/
 
 ## Resuming a run
 
-Every stage checkpoints. If a run is interrupted or a stage is explicitly skipped, re-running `holler run --project <path>` resumes from the last completed stage. `--premise` and `--target-length` are loaded from saved state and do not need to be re-passed on resume.
+Completed stages checkpoint. Re-running `holler run --project <path>` resumes from the recorded stage. Treat interruptions during a scene draft as requiring inspection: paragraph records may have been written before that scene's state checkpoint. `--premise` and `--target-length` are loaded from saved state and do not need to be re-passed on resume.
 
 ```bash
 holler resume --project ./my-story    # Show where it stopped.

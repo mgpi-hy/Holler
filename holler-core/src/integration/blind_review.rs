@@ -88,6 +88,10 @@ impl BlindReview {
         &self,
         orchestrator: &mut Orchestrator,
     ) -> Result<BlindReviewOutcome, HollerError> {
+        if let Some(story_map) = orchestrator.ledger().load_story_map().await? {
+            self.validate_pre_review(&story_map);
+        }
+
         // Step 1: Mark disposable endings
         let cut_count = orchestrator.mark_disposable_endings().await?;
         info!(cut = cut_count, "disposable endings marked");
@@ -184,10 +188,12 @@ impl BlindReview {
                     }
                 }
                 Ok(Err(e)) => {
-                    tracing::warn!(error = %e, "blind reviewer failed");
+                    rejections += 1;
+                    tracing::warn!(error = %e, "blind reviewer failed; counting as rejection");
                 }
                 Err(e) => {
-                    tracing::warn!(error = %e, "blind reviewer task panicked");
+                    rejections += 1;
+                    tracing::warn!(error = %e, "blind reviewer task panicked; counting as rejection");
                 }
             }
         }
@@ -224,52 +230,68 @@ impl BlindReview {
             );
         }
 
-        // Step 4: Mark all non-disposable paragraphs as Final regardless of
-        // outcome. The pipeline has no loop-back, so rejection surfaces via
-        // the returned BlindReviewOutcome for the caller to act on.
-        let all_ids = orchestrator.ledger().paragraph_ids_in_order().await?;
-        for pid in &all_ids {
-            if let Some(cs) = orchestrator.chunk_state(pid) {
-                if !matches!(cs, ChunkState::Disposable) {
+        // Final is a quality gate: rejected stories remain in their current
+        // states so the caller can revise and retry rather than exporting them.
+        if approved {
+            let all_ids = orchestrator.ledger().paragraph_ids_in_order().await?;
+            for pid in &all_ids {
+                if let Some(cs) = orchestrator.chunk_state(pid)
+                    && !matches!(cs, ChunkState::Disposable)
+                {
                     orchestrator.update_chunk(pid, ChunkState::Final)?;
                 }
             }
+            orchestrator.save_state().await?;
         }
-
-        orchestrator.save_state().await?;
         Ok(outcome)
     }
 }
 
 fn parse_approval(text: &str) -> Result<bool, HollerError> {
     // Try JSON parse
-    if let Some(json_str) = crate::json_utils::extract_json_object(text) {
-        if let Ok(value) = serde_json::from_str::<serde_json::Value>(json_str) {
-            // Explicit approved field is the primary signal
-            let explicit = value.get("approved").and_then(|v| v.as_bool());
+    if let Some(json_str) = crate::json_utils::extract_json_object(text)
+        && let Ok(value) = serde_json::from_str::<serde_json::Value>(json_str)
+    {
+        // Explicit approved field is the primary signal
+        let explicit = value.get("approved").and_then(|v| v.as_bool());
 
-            // Secondary signal: if dimensional scores average below 5, treat as rejection
-            // even if "approved" is missing or true (catches polite-pass bias)
-            let dims = ["voice", "coherence", "desire", "landing", "memorability"];
-            let scores: Vec<u64> = dims
-                .iter()
-                .filter_map(|k| value.get(*k).and_then(|v| v.as_u64()))
-                .collect();
-            let dim_reject = if scores.len() >= 3 {
-                let avg = scores.iter().sum::<u64>() as f64 / scores.len() as f64;
-                avg < 5.0
-            } else {
-                false
-            };
+        // Secondary signal: if dimensional scores average below 5, treat as rejection
+        // even if "approved" is missing or true (catches polite-pass bias)
+        let dims = ["voice", "coherence", "desire", "landing", "memorability"];
+        let scores: Vec<u64> = dims
+            .iter()
+            .filter_map(|k| value.get(*k).and_then(|v| v.as_u64()))
+            .collect();
+        let dim_reject = if scores.len() >= 3 {
+            let avg = scores.iter().sum::<u64>() as f64 / scores.len() as f64;
+            avg < 5.0
+        } else {
+            false
+        };
 
-            return Ok(match explicit {
-                Some(false) => false,
-                _ if dim_reject => false,
-                Some(true) => true,
-                None => true, // default approve on parse ambiguity
-            });
-        }
+        return match explicit {
+            Some(false) => Ok(false),
+            _ if dim_reject => Ok(false),
+            Some(true) => Ok(true),
+            None => Err(HollerError::Pipeline(
+                "blind reviewer response omitted boolean approved field".to_string(),
+            )),
+        };
     }
-    // Default: approve (conservative; don't reject on parse failure)
-    Ok(true)
+    Err(HollerError::Pipeline(
+        "blind reviewer returned malformed JSON".to_string(),
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ambiguous_or_malformed_review_never_approves() {
+        assert!(parse_approval(r#"{"notes":"looks good"}"#).is_err());
+        assert!(parse_approval("not json").is_err());
+        assert!(!parse_approval(r#"{"approved":false}"#).unwrap());
+        assert!(parse_approval(r#"{"approved":true}"#).unwrap());
+    }
 }

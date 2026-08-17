@@ -1,0 +1,48 @@
+{
+  "schema_version": 1,
+  "contract_version": "revision-v1",
+  "cases": [
+    {
+      "name": "dynamic-description",
+      "register": "dynamic-register",
+      "description": "  High clause depth with restrained punctuation.  ",
+      "input": "Draft text.",
+      "target": "Target text.",
+      "messages": [
+        {
+          "role": "system",
+          "content": "High clause depth with restrained punctuation.\n\nRewrite the following paragraph in this register. Preserve all meaning, plot content, character actions, and factual details. The rewritten paragraph must be COMPLETE -- do not truncate or cut short. Output ONLY the rewritten paragraph, no commentary."
+        },
+        {
+          "role": "user",
+          "content": "Draft text."
+        },
+        {
+          "role": "assistant",
+          "content": "Target text."
+        }
+      ]
+    },
+    {
+      "name": "legacy-fallback",
+      "register": "spare",
+      "description": null,
+      "input": "Draft text.",
+      "target": "Target text.",
+      "messages": [
+        {
+          "role": "system",
+          "content": "Spare register: stripped-down declarative prose, short sentences, concrete nouns, active verbs, minimal modification. Data and observation over interpretation. Think spare-declarative compression, physical-direct prose.\n\nRewrite the following paragraph in this register. Preserve all meaning, plot content, character actions, and factual details. The rewritten paragraph must be COMPLETE -- do not truncate or cut short. Output ONLY the rewritten paragraph, no commentary."
+        },
+        {
+          "role": "user",
+          "content": "Draft text."
+        },
+        {
+          "role": "assistant",
+          "content": "Target text."
+        }
+      ]
+    }
+  ]
+}

@@ -27,9 +27,9 @@ fn is_dialogue(text: &str) -> bool {
     if t.starts_with('\u{201C}') || t.starts_with('"') {
         return true;
     }
-    if t.starts_with('\'') {
+    if let Some(rest) = t.strip_prefix('\'') {
         // Only count as dialogue if there's a matching close on the same line.
-        return t[1..].contains('\'') || t[1..].contains('"') || t[1..].contains('\u{201D}');
+        return rest.contains('\'') || rest.contains('"') || rest.contains('\u{201D}');
     }
     false
 }
@@ -142,11 +142,7 @@ fn find_split_point(text: &str) -> Option<usize> {
             _ => continue,
         };
 
-        let dist = if split_byte > mid {
-            split_byte - mid
-        } else {
-            mid - split_byte
-        };
+        let dist = split_byte.abs_diff(mid);
         if best.is_none() || dist < best.unwrap().1 {
             best = Some((split_byte, dist));
         }
@@ -299,7 +295,6 @@ mod tests {
     fn test_long_paragraph_split() {
         // Build a paragraph well over 1000 words with sentence boundaries
         let sentence = "The quick brown fox jumps over the lazy dog near the riverbank. ";
-        let long_text = sentence.repeat(60); // ~540 words per repeat * not quite — let's count
         // Each sentence is 13 words, 60 reps = 780 words, borderline. Use more.
         let long_text = sentence.repeat(100); // ~1300 words
         let config = ChunkerConfig {

@@ -1,8 +1,8 @@
 """Upload training files and submit LoRA fine-tune jobs for corpus v2 registers."""
+
 import json
 import os
 import sys
-import time
 from pathlib import Path
 
 try:
@@ -56,7 +56,7 @@ for reg in REGISTERS:
         continue
 
     # Submit fine-tune job
-    print(f"Submitting fine-tune job...")
+    print("Submitting fine-tune job...")
     try:
         resp = client.fine_tuning.create(
             training_file=file_id,
@@ -91,9 +91,9 @@ for reg in REGISTERS:
     registry["adapters"].append(entry)
     with open(REGISTRY_PATH, "w") as f:
         json.dump(registry, f, indent=2)
-    print(f"  saved to registry")
+    print("  saved to registry")
 
 print("\n=== All jobs submitted ===")
 print(f"Registry: {REGISTRY_PATH}")
 print("\nPoll status with:")
-print(f"  .venv/bin/python3 scripts/poll_training_v2.py")
+print("  .venv/bin/python3 scripts/poll_training_v2.py")

@@ -52,14 +52,64 @@ const NGRAM_IGNORELIST: &[&str] = &[
 /// count toward proper-noun detection. This list is deliberately short;
 /// English sentence-starters are easy to filter by surrounding context.
 const STARTER_WORDS: &[&str] = &[
-    "She", "He", "They", "It", "The", "This", "That", "These", "Those",
-    "Her", "His", "Their", "What", "When", "Where", "Why", "How",
-    "Then", "Now", "There", "Here", "Yes", "No", "And", "But",
-    "Through", "Under", "Over", "Inside", "Outside", "Behind", "Before",
-    "After", "Above", "Below", "Between", "Across", "Around", "Along",
-    "Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday",
-    "January", "February", "March", "April", "May", "June", "July",
-    "August", "September", "October", "November", "December",
+    "She",
+    "He",
+    "They",
+    "It",
+    "The",
+    "This",
+    "That",
+    "These",
+    "Those",
+    "Her",
+    "His",
+    "Their",
+    "What",
+    "When",
+    "Where",
+    "Why",
+    "How",
+    "Then",
+    "Now",
+    "There",
+    "Here",
+    "Yes",
+    "No",
+    "And",
+    "But",
+    "Through",
+    "Under",
+    "Over",
+    "Inside",
+    "Outside",
+    "Behind",
+    "Before",
+    "After",
+    "Above",
+    "Below",
+    "Between",
+    "Across",
+    "Around",
+    "Along",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+    "Sunday",
+    "January",
+    "February",
+    "March",
+    "April",
+    "May",
+    "June",
+    "July",
+    "August",
+    "September",
+    "October",
+    "November",
+    "December",
 ];
 
 /// Run the lexical audit across the assembled story. Returns one
@@ -119,8 +169,7 @@ fn check_ngram_frequency(paragraphs: &[(ParagraphId, String)]) -> Vec<Issue> {
     ngram_occurrences
         .into_iter()
         .filter(|(ngram, pids)| {
-            pids.len() >= NGRAM_MIN_OCCURRENCES
-                && !NGRAM_IGNORELIST.iter().any(|w| *w == ngram.as_str())
+            pids.len() >= NGRAM_MIN_OCCURRENCES && !NGRAM_IGNORELIST.contains(&ngram.as_str())
         })
         .map(|(ngram, pids)| {
             // Dedup paragraph IDs but record total occurrence count in the description.
@@ -147,27 +196,40 @@ fn check_ngram_frequency(paragraphs: &[(ParagraphId, String)]) -> Vec<Issue> {
 /// pronouns. These recur legitimately.
 fn is_low_content_ngram(ngram: &str) -> bool {
     let function_words = [
-        "the", "a", "an", "and", "or", "but", "of", "in", "on", "at", "to",
-        "for", "with", "by", "from", "as", "into", "onto", "off", "out",
-        "she", "he", "it", "they", "her", "his", "their", "its",
-        "was", "were", "is", "are", "had", "has", "have", "been",
-        "not", "no", "yes", "so", "if", "then", "that", "this", "these", "those",
-        "did", "do", "does", "done", "said", "went", "come", "came",
+        "the", "a", "an", "and", "or", "but", "of", "in", "on", "at", "to", "for", "with", "by",
+        "from", "as", "into", "onto", "off", "out", "she", "he", "it", "they", "her", "his",
+        "their", "its", "was", "were", "is", "are", "had", "has", "have", "been", "not", "no",
+        "yes", "so", "if", "then", "that", "this", "these", "those", "did", "do", "does", "done",
+        "said", "went", "come", "came",
     ];
     let tokens: Vec<&str> = ngram.split_whitespace().collect();
     if tokens.is_empty() {
         return true;
     }
-    let function_count = tokens
-        .iter()
-        .filter(|t| function_words.contains(t))
-        .count();
+    let function_count = tokens.iter().filter(|t| function_words.contains(t)).count();
     function_count as f32 / tokens.len() as f32 >= 0.75
 }
 
 fn strip_edge_punctuation(s: &str) -> String {
     let trimmed: &str = s.trim_matches(|c: char| {
-        matches!(c, '.' | ',' | ';' | ':' | '!' | '?' | '"' | '\'' | '(' | ')' | '[' | ']' | '\u{201C}' | '\u{201D}' | '\u{2019}' | '\u{2018}')
+        matches!(
+            c,
+            '.' | ','
+                | ';'
+                | ':'
+                | '!'
+                | '?'
+                | '"'
+                | '\''
+                | '('
+                | ')'
+                | '['
+                | ']'
+                | '\u{201C}'
+                | '\u{201D}'
+                | '\u{2019}'
+                | '\u{2018}'
+        )
     });
     trimmed.to_string()
 }
@@ -268,7 +330,10 @@ fn check_dropped_plants(paragraphs: &[(ParagraphId, String)]) -> Vec<Issue> {
                 continue;
             }
 
-            occurrences.entry(full.to_string()).or_default().push(pid.clone());
+            occurrences
+                .entry(full.to_string())
+                .or_default()
+                .push(pid.clone());
         }
     }
 
@@ -309,7 +374,7 @@ mod tests {
         for i in 0..7 {
             paragraphs.push((
                 ParagraphId(format!("p{}", i)),
-                format!("She looked at the white fence was leaning a little to one side."),
+                "She looked at the white fence was leaning a little to one side.".to_string(),
             ));
         }
         let issues = check_ngram_frequency(&paragraphs);
@@ -328,7 +393,10 @@ mod tests {
         // "she did not do" / "he did not do" are mostly function words
         // and should be filtered.
         let issues = check_ngram_frequency(&paragraphs);
-        assert!(issues.is_empty(), "expected low-content n-grams to be filtered");
+        assert!(
+            issues.is_empty(),
+            "expected low-content n-grams to be filtered"
+        );
     }
 
     #[test]
@@ -367,10 +435,7 @@ mod tests {
         ]);
         let issues = check_dropped_plants(&paragraphs);
         // Both "Vivian Park" and "Danny Osterhaus" appear once
-        let names: Vec<&str> = issues
-            .iter()
-            .map(|i| i.description.as_str())
-            .collect();
+        let names: Vec<&str> = issues.iter().map(|i| i.description.as_str()).collect();
         assert!(names.iter().any(|d| d.contains("Vivian Park")));
         assert!(names.iter().any(|d| d.contains("Danny Osterhaus")));
     }
@@ -383,7 +448,11 @@ mod tests {
         ]);
         // Margot Finch appears 3 times → not a dropped plant
         let issues = check_dropped_plants(&paragraphs);
-        assert!(!issues.iter().any(|i| i.description.contains("Margot Finch")));
+        assert!(
+            !issues
+                .iter()
+                .any(|i| i.description.contains("Margot Finch"))
+        );
     }
 
     #[test]

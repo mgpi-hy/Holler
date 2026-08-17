@@ -4,8 +4,9 @@
 
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Serialize, Deserialize, PartialEq, Eq, Default)]
 pub enum FrameId {
+    #[default]
     BebopRatfic,
     SciFi,
     CosmicHorrorWeird,
@@ -23,7 +24,7 @@ pub enum FrameId {
 }
 
 impl FrameId {
-    pub fn from_str(s: &str) -> Option<Self> {
+    pub fn parse(s: &str) -> Option<Self> {
         match s.to_lowercase().as_str() {
             "action_procedural" | "bebop" | "bebop_ratfic" | "ratfic" => Some(FrameId::BebopRatfic),
             "sci_fi" | "scifi" | "hard_sf" | "chiang" | "chiang_hard_sf" => Some(FrameId::SciFi),
@@ -67,12 +68,6 @@ impl FrameId {
             FrameId::SurvivalAdventure => "survival_adventure",
             FrameId::SocialSatire => "social_satire",
         }
-    }
-}
-
-impl Default for FrameId {
-    fn default() -> Self {
-        FrameId::BebopRatfic
     }
 }
 

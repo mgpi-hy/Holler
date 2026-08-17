@@ -9,7 +9,7 @@ export type StageId =
   | 'complete';
 
 export type StageStatus = 'complete' | 'running' | 'blocked' | 'queued';
-export type IssueSeverity = 'major' | 'moderate' | 'minor';
+export type IssueSeverity = 'critical' | 'major' | 'minor';
 export type PanelView = 'run' | 'map' | 'draft' | 'review' | 'packet';
 
 export type Stage = {
@@ -244,7 +244,7 @@ export const issues: Issue[] = [
   },
   {
     id: 'i_002',
-    severity: 'moderate',
+    severity: 'major',
     source: 'Lexical audit',
     paragraph: 'p_003',
     description: 'Potential overuse of map/cartographic terms in adjacent paragraphs; watch for monotony.',

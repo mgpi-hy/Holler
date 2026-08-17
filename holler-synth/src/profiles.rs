@@ -34,16 +34,17 @@ impl RegisterProfiles {
 
 /// Render the stylometric targets for `register` into a prompt fragment.
 /// Returns `None` if no profile exists for the register.
-pub fn format_stylometric_guidance(
-    profiles: &RegisterProfiles,
-    register: &str,
-) -> Option<String> {
+pub fn format_stylometric_guidance(profiles: &RegisterProfiles, register: &str) -> Option<String> {
     let profile = profiles.profiles.get(register)?;
 
     let picks: &[(&str, &str, &str)] = &[
         ("sentence_length_mean", "Sentence length (mean)", "words"),
         ("sentence_length_variance", "Sentence length variance", ""),
-        ("sentence_length_min", "Shortest sentence (typical)", "words"),
+        (
+            "sentence_length_min",
+            "Shortest sentence (typical)",
+            "words",
+        ),
         ("sentence_length_max", "Longest sentence (typical)", "words"),
         ("commas_per_sentence", "Commas per sentence", ""),
         ("semicolons_per_sentence", "Semicolons per sentence", ""),

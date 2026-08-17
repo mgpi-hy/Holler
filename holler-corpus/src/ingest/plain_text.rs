@@ -38,7 +38,7 @@ pub fn ingest_text(
         .into_iter()
         .enumerate()
         .map(|(i, text)| {
-            let id = make_paragraph_id(work, i);
+            let id = make_paragraph_id(author, work, i);
             let hash = sha256_hex(&text);
             let char_count = text.chars().count() as u32;
             let word_count = text.split_whitespace().count() as u32;

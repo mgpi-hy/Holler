@@ -1,14 +1,15 @@
 """Automated register labeling from dual-axis clustering results."""
+
 from __future__ import annotations
 
+import json
+import math
 import sys
 from pathlib import Path
-from typing import Any
 
 import numpy as np
 
 from holler_ml.schema import HOLLER_ML_SCHEMA_VERSION
-
 
 # ---------------------------------------------------------------------------
 # Feature -> adjective mapping
@@ -17,38 +18,38 @@ from holler_ml.schema import HOLLER_ML_SCHEMA_VERSION
 # Maps feature_name -> {"high": adjective_or_None, "low": adjective_or_None}
 # "high" fires when z > 1.0; "low" fires when z < -1.0.
 FEATURE_ADJECTIVES: dict[str, dict[str, str | None]] = {
-    "sentence_length_mean":          {"high": "extended",          "low": "clipped"},
-    "sentence_length_variance":      {"high": "varied",            "low": "uniform"},
-    "subordination_ratio":           {"high": "subordinate",       "low": "paratactic"},
-    "mean_dependency_distance":      {"high": "embedded",          "low": "linear"},
-    "clause_count_per_sentence":     {"high": "complex",           "low": "simple"},
-    "commas_per_sentence":           {"high": "dense",             "low": "spare"},
-    "semicolons_per_sentence":       {"high": "periodic",          "low": None},
-    "colons_per_sentence":           {"high": "cataloguing",       "low": None},
-    "dashes_per_sentence":           {"high": "parenthetical",     "low": None},
-    "question_marks_per_sentence":   {"high": "interrogative",     "low": None},
-    "exclamation_marks_per_sentence":{"high": "exclamatory",       "low": None},
-    "mean_syllables_per_word":       {"high": "polysyllabic",      "low": "monosyllabic"},
-    "sentence_rhythm_variance":      {"high": "rhythmic",          "low": "metronomic"},
-    "ttr":                           {"high": "lexically-rich",    "low": "repetitive"},
-    "mtld":                          {"high": "lexically-sustained","low": None},
-    "hapax_ratio":                   {"high": "rare-worded",       "low": None},
-    "lexical_density":               {"high": "content-heavy",     "low": "functional"},
-    "readability_flesch_kincaid":    {"high": "academic",          "low": "accessible"},
-    "pos_noun_ratio":                {"high": "nominal",           "low": None},
-    "pos_verb_ratio":                {"high": "active",            "low": "static"},
-    "pos_adj_ratio":                 {"high": "descriptive",       "low": "bare"},
-    "pos_adv_ratio":                 {"high": "modified",          "low": None},
-    "parentheses_per_sentence":      {"high": "digressive",        "low": None},
-    "sentence_count":                {"high": "fragmented",        "low": "sustained"},
-    "sentence_length_min":           {"high": None,                "low": None},
-    "sentence_length_max":           {"high": None,                "low": None},
-    "sentence_length_median":        {"high": None,                "low": None},
-    "yulesK":                        {"high": None,                "low": None},
-    "mattr":                         {"high": None,                "low": None},
-    "hdd":                           {"high": None,                "low": None},
-    "max_parse_tree_depth":          {"high": "deeply-nested",     "low": "flat"},
-    "readability_coleman_liau":      {"high": None,                "low": None},
+    "sentence_length_mean": {"high": "extended", "low": "clipped"},
+    "sentence_length_variance": {"high": "varied", "low": "uniform"},
+    "subordination_ratio": {"high": "subordinate", "low": "paratactic"},
+    "mean_dependency_distance": {"high": "embedded", "low": "linear"},
+    "clause_count_per_sentence": {"high": "complex", "low": "simple"},
+    "commas_per_sentence": {"high": "dense", "low": "spare"},
+    "semicolons_per_sentence": {"high": "periodic", "low": None},
+    "colons_per_sentence": {"high": "cataloguing", "low": None},
+    "dashes_per_sentence": {"high": "parenthetical", "low": None},
+    "question_marks_per_sentence": {"high": "interrogative", "low": None},
+    "exclamation_marks_per_sentence": {"high": "exclamatory", "low": None},
+    "mean_syllables_per_word": {"high": "polysyllabic", "low": "monosyllabic"},
+    "sentence_rhythm_variance": {"high": "rhythmic", "low": "metronomic"},
+    "ttr": {"high": "lexically-rich", "low": "repetitive"},
+    "mtld": {"high": "lexically-sustained", "low": None},
+    "hapax_ratio": {"high": "rare-worded", "low": None},
+    "lexical_density": {"high": "content-heavy", "low": "functional"},
+    "readability_flesch_kincaid": {"high": "academic", "low": "accessible"},
+    "pos_noun_ratio": {"high": "nominal", "low": None},
+    "pos_verb_ratio": {"high": "active", "low": "static"},
+    "pos_adj_ratio": {"high": "descriptive", "low": "bare"},
+    "pos_adv_ratio": {"high": "modified", "low": None},
+    "parentheses_per_sentence": {"high": "digressive", "low": None},
+    "sentence_count": {"high": "fragmented", "low": "sustained"},
+    "sentence_length_min": {"high": None, "low": None},
+    "sentence_length_max": {"high": None, "low": None},
+    "sentence_length_median": {"high": None, "low": None},
+    "yulesK": {"high": None, "low": None},
+    "mattr": {"high": None, "low": None},
+    "hdd": {"high": None, "low": None},
+    "max_parse_tree_depth": {"high": "deeply-nested", "low": "flat"},
+    "readability_coleman_liau": {"high": None, "low": None},
 }
 
 # ---------------------------------------------------------------------------
@@ -65,6 +66,7 @@ PRODUCTION_BASE_MODEL: str = "Qwen/Qwen3.5-27B"
 # ---------------------------------------------------------------------------
 # Core labeling helpers
 # ---------------------------------------------------------------------------
+
 
 def _z_scores(
     centroid: np.ndarray,
@@ -163,6 +165,7 @@ def _build_description(
 # Main generation function
 # ---------------------------------------------------------------------------
 
+
 def generate_registers(
     cross_reference: dict,
     stylometric_features: np.ndarray,
@@ -192,7 +195,7 @@ def generate_registers(
 
     # Global stats across all paragraphs
     global_mean: np.ndarray = stylometric_features.mean(axis=0)
-    global_std: np.ndarray  = stylometric_features.std(axis=0)
+    global_std: np.ndarray = stylometric_features.std(axis=0)
 
     # First pass: compute every centroid
     centroids: list[np.ndarray] = []
@@ -228,17 +231,19 @@ def generate_registers(
 
         para_ids: list[str] = candidate["paragraph_ids"]
 
-        registers.append({
-            "id":            reg_id,
-            "name":          display_name,
-            "description":   description,
-            "base_model":    base_model,
-            "lora_rank":     lora["lora_rank"],
-            "lora_alpha":    lora["lora_alpha"],
-            "epochs":        lora["epochs"],
-            "learning_rate": lora["learning_rate"],
-            "paragraph_ids": para_ids,
-        })
+        registers.append(
+            {
+                "id": reg_id,
+                "name": display_name,
+                "description": description,
+                "base_model": base_model,
+                "lora_rank": lora["lora_rank"],
+                "lora_alpha": lora["lora_alpha"],
+                "epochs": lora["epochs"],
+                "learning_rate": lora["learning_rate"],
+                "paragraph_ids": para_ids,
+            }
+        )
         backfill_pairs.append((reg_id, para_ids))
 
     register_map = {
@@ -260,7 +265,7 @@ def export_register_profiles(
     ids: list[str],
     sigma_multiplier: float = 1.0,
     output_path: str | Path = "register_profiles.ron",
-) -> None:
+) -> Path:
     """Export stylometric target profiles for HOLLER's revision pipeline.
 
     For each register, computes mean +/- sigma_multiplier * std per feature
@@ -275,6 +280,17 @@ def export_register_profiles(
         sigma_multiplier:     Width of target range (default 1.0 = mean +/- 1 std).
         output_path:          Where to write the RON file.
     """
+    if stylometric_features.ndim != 2:
+        raise ValueError("stylometric_features must be a two-dimensional matrix")
+    if stylometric_features.shape[0] != len(ids):
+        raise ValueError("stylometric feature rows must match ids")
+    if stylometric_features.shape[1] != len(feature_names):
+        raise ValueError("stylometric feature columns must match feature_names")
+    if len(feature_names) != len(set(feature_names)):
+        raise ValueError("feature_names must be unique")
+    if not math.isfinite(sigma_multiplier) or sigma_multiplier < 0.0:
+        raise ValueError("sigma_multiplier must be a finite non-negative number")
+
     output_path = Path(output_path)
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
@@ -297,20 +313,25 @@ def export_register_profiles(
         means = subset.mean(axis=0)
         stds = subset.std(axis=0)
 
-        lines.append(f'        "{name}": RegisterProfile(')
-        lines.append(f'            name: "{name}",')
+        ron_name = json.dumps(name, ensure_ascii=False)
+        lines.append(f"        {ron_name}: RegisterProfile(")
+        lines.append(f"            name: {ron_name},")
         lines.append("            targets: {")
 
         for feat_idx, feat_name in enumerate(feature_names):
             mean = float(means[feat_idx])
             std = float(stds[feat_idx])
+            if not math.isfinite(mean) or not math.isfinite(std):
+                raise ValueError(
+                    f"register {name!r} feature {feat_name!r} contains a non-finite value"
+                )
             lo = mean - sigma_multiplier * std
             hi = mean + sigma_multiplier * std
             # Clamp: some features (ratios) shouldn't go negative
             lo = max(lo, 0.0)
+            ron_feature = json.dumps(feat_name, ensure_ascii=False)
             lines.append(
-                f'                "{feat_name}": FeatureTarget('
-                f"min: {lo:.6}, max: {hi:.6}),"
+                f"                {ron_feature}: FeatureTarget(min: {lo:.6}, max: {hi:.6}),"
             )
 
         lines.append("            },")
@@ -324,11 +345,13 @@ def export_register_profiles(
         fh.write("\n".join(lines))
 
     print(f"Wrote {output_path}", file=sys.stderr)
+    return output_path
 
 
 # ---------------------------------------------------------------------------
 # Report generation
 # ---------------------------------------------------------------------------
+
 
 def generate_report(
     register_map: dict,
@@ -399,9 +422,9 @@ if __name__ == "__main__":
         description="Label discovered registers from clustering output."
     )
     parser.add_argument("cross_reference", help="Path to cross_reference.json")
-    parser.add_argument("stylometry",      help="Path to stylometry JSON")
-    parser.add_argument("embeddings_dir",  help="Dir with ids.json (to get ordered IDs)")
-    parser.add_argument("output_dir",      help="Directory to write outputs")
+    parser.add_argument("stylometry", help="Path to stylometry JSON")
+    parser.add_argument("embeddings_dir", help="Dir with ids.json (to get ordered IDs)")
+    parser.add_argument("output_dir", help="Directory to write outputs")
     parser.add_argument(
         "--paragraph-texts",
         default=None,
@@ -431,9 +454,7 @@ if __name__ == "__main__":
     )
     aligned_ids = [id_ for id_ in ordered_ids if id_ in styl_by_id]
 
-    register_map, backfill_pairs = generate_registers(
-        xref, styl_matrix, feat_names, aligned_ids
-    )
+    register_map, backfill_pairs = generate_registers(xref, styl_matrix, feat_names, aligned_ids)
 
     # Write register_map.json
     reg_map_path = output_dir / "register_map.json"
@@ -444,7 +465,11 @@ if __name__ == "__main__":
     # Write backfill_pairs.json for downstream cluster_assignments update
     backfill_path = output_dir / "register_backfill.json"
     with open(backfill_path, "w", encoding="utf-8") as fh:
-        json.dump([{"register_id": rid, "paragraph_ids": pids} for rid, pids in backfill_pairs], fh, indent=2)
+        json.dump(
+            [{"register_id": rid, "paragraph_ids": pids} for rid, pids in backfill_pairs],
+            fh,
+            indent=2,
+        )
     print(f"Wrote {backfill_path}", file=sys.stderr)
 
     # Export stylometric profiles for HOLLER revision pipeline

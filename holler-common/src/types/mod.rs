@@ -2,6 +2,7 @@ mod analysis;
 mod corpus;
 mod ids;
 mod register;
+#[cfg(test)]
 mod tests;
 mod training;
 

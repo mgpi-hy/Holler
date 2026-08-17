@@ -14,3 +14,7 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 ron = "0.8"
+serde_json = "1"
+
+[dev-dependencies]
+tempfile = "3"

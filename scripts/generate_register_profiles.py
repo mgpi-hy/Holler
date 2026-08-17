@@ -107,9 +107,20 @@ def main() -> None:
             # Min/max as mean ± 1 stdev. Clamp negatives to 0 for non-negative features.
             lo = mean - std
             hi = mean + std
-            if fname in {"sentence_count", "sentence_length_mean", "sentence_length_min",
-                         "sentence_length_max", "ttr", "mtld", "yulesK", "hapax_ratio",
-                         "mattr", "hdd", "lexical_density", "mean_syllables_per_word"}:
+            if fname in {
+                "sentence_count",
+                "sentence_length_mean",
+                "sentence_length_min",
+                "sentence_length_max",
+                "ttr",
+                "mtld",
+                "yulesK",
+                "hapax_ratio",
+                "mattr",
+                "hdd",
+                "lexical_density",
+                "mean_syllables_per_word",
+            }:
                 lo = max(lo, 0.0)
             targets[fname] = (lo, hi)
         profiles_out.append((reg, targets))
@@ -129,9 +140,7 @@ def main() -> None:
         lines.append(f'            name: "{name}",')
         lines.append("            targets: {")
         for fname, (lo, hi) in targets.items():
-            lines.append(
-                f'                "{fname}": FeatureTarget(min: {lo:.6f}, max: {hi:.6f}),'
-            )
+            lines.append(f'                "{fname}": FeatureTarget(min: {lo:.6f}, max: {hi:.6f}),')
         lines.append("            },")
         lines.append("        ),")
     lines.append("    },")

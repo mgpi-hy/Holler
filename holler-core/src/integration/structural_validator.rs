@@ -170,7 +170,7 @@ pub fn validate_story_map(map: &StoryMap) -> Vec<StructuralIssue> {
             if character
                 .foil_of
                 .as_ref()
-                .map_or(true, |s: &String| s.trim().is_empty())
+                .is_none_or(|s: &String| s.trim().is_empty())
             {
                 missing.push("foil_of".to_string());
             }
@@ -188,9 +188,7 @@ pub fn validate_story_map(map: &StoryMap) -> Vec<StructuralIssue> {
             }
             if let Some(target_name) = &character.foil_of {
                 let target = target_name.trim();
-                if !target.is_empty()
-                    && !map.characters.iter().any(|c| c.name == target)
-                {
+                if !target.is_empty() && !map.characters.iter().any(|c| c.name == target) {
                     issues.push(StructuralIssue::FoilTargetNotFound {
                         character_name: character.name.clone(),
                         target: target.to_string(),
@@ -219,10 +217,10 @@ pub fn validate_story_map(map: &StoryMap) -> Vec<StructuralIssue> {
     }
 
     // Rule 7: plot_scaffold present but irreversibility_test empty.
-    if let Some(scaffold) = &map.plot_scaffold {
-        if scaffold.irreversibility_test.trim().is_empty() {
-            issues.push(StructuralIssue::EmptyIrreversibilityTest);
-        }
+    if let Some(scaffold) = &map.plot_scaffold
+        && scaffold.irreversibility_test.trim().is_empty()
+    {
+        issues.push(StructuralIssue::EmptyIrreversibilityTest);
     }
 
     // Rule 8: any supporting character whose id appears in characters_present
@@ -241,7 +239,9 @@ pub fn validate_story_map(map: &StoryMap) -> Vec<StructuralIssue> {
             character.role,
             CharacterRole::Protagonist | CharacterRole::Antagonist | CharacterRole::Foil
         );
-        if !is_supporting { continue; }
+        if !is_supporting {
+            continue;
+        }
         if presence_count.get(&character.id).copied().unwrap_or(0) == 1 {
             issues.push(StructuralIssue::SingleUseCharacterPresence {
                 character_name: character.name.clone(),
@@ -257,11 +257,11 @@ pub fn validate_story_map(map: &StoryMap) -> Vec<StructuralIssue> {
     // catches near-duplicate beats without false-firing on legitimate
     // same-location sequels (which share setting but not the rare nouns).
     const STOP: &[&str] = &[
-        "with", "from", "into", "that", "this", "they", "their", "them", "then",
-        "when", "while", "where", "what", "have", "been", "were", "will", "would",
-        "could", "should", "more", "most", "much", "some", "such", "these", "those",
-        "your", "yours", "down", "over", "under", "after", "before", "still", "just",
-        "very", "only", "even", "also", "than", "back", "here", "there", "about",
+        "with", "from", "into", "that", "this", "they", "their", "them", "then", "when", "while",
+        "where", "what", "have", "been", "were", "will", "would", "could", "should", "more",
+        "most", "much", "some", "such", "these", "those", "your", "yours", "down", "over", "under",
+        "after", "before", "still", "just", "very", "only", "even", "also", "than", "back", "here",
+        "there", "about",
     ];
     fn content_tokens(s: &str, stop: &[&str]) -> std::collections::HashSet<String> {
         s.split(|c: char| !c.is_alphanumeric())
@@ -270,7 +270,10 @@ pub fn validate_story_map(map: &StoryMap) -> Vec<StructuralIssue> {
             .filter(|w| !stop.contains(&w.as_str()))
             .collect()
     }
-    fn jaccard(a: &std::collections::HashSet<String>, b: &std::collections::HashSet<String>) -> f64 {
+    fn jaccard(
+        a: &std::collections::HashSet<String>,
+        b: &std::collections::HashSet<String>,
+    ) -> f64 {
         if a.is_empty() || b.is_empty() {
             return 0.0;
         }
@@ -300,7 +303,7 @@ pub fn validate_story_map(map: &StoryMap) -> Vec<StructuralIssue> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::types::{Character, CausalConnector, PlotScaffold, Scene, StoryMap};
+    use crate::types::{CausalConnector, Character, PlotScaffold, Scene, StoryMap};
 
     fn minimal_map() -> StoryMap {
         StoryMap::default()
@@ -381,9 +384,12 @@ mod tests {
         };
         let issues = validate_story_map(&map);
         assert!(
-            issues
-                .iter()
-                .any(|i| matches!(i, StructuralIssue::SpineGap { missing_role: SceneRole::Climax })),
+            issues.iter().any(|i| matches!(
+                i,
+                StructuralIssue::SpineGap {
+                    missing_role: SceneRole::Climax
+                }
+            )),
             "expected SpineGap for Climax, got {:?}",
             issues
         );
@@ -416,9 +422,10 @@ mod tests {
         };
         let issues = validate_story_map(&map);
         assert!(
-            issues
-                .iter()
-                .any(|i| matches!(i, StructuralIssue::UnassignedSceneRole { scene_index: 0, .. })),
+            issues.iter().any(|i| matches!(
+                i,
+                StructuralIssue::UnassignedSceneRole { scene_index: 0, .. }
+            )),
             "expected UnassignedSceneRole, got {:?}",
             issues
         );
@@ -635,10 +642,7 @@ mod tests {
         assert!(
             issues.iter().any(|i| matches!(
                 i,
-                StructuralIssue::NonFirstSceneMissingConnector {
-                    scene_index: 1,
-                    ..
-                }
+                StructuralIssue::NonFirstSceneMissingConnector { scene_index: 1, .. }
             )),
             "expected NonFirstSceneMissingConnector at index 1, got {:?}",
             issues

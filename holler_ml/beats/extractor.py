@@ -6,15 +6,18 @@ for structural annotation, and outputs beat sequences as JSON per work.
 For long works (> MAX_PARAGRAPHS), extracts from a representative sample:
 beginning, middle, and end sections with overlap.
 """
+
 from __future__ import annotations
 
+import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Any
 
+from holler_ml.schema import HOLLER_ML_SCHEMA_VERSION
 
 # Maximum paragraphs to send in a single Claude call.
 # ~500 paragraphs * ~150 words = ~75K words = ~100K tokens.
@@ -42,6 +45,7 @@ STATIC_BEATS = [
 ]
 
 ALL_BEAT_TYPES = KINETIC_BEATS + STATIC_BEATS
+DEFAULT_BEAT_MODEL = "opus"
 
 EXTRACTION_PROMPT = """\
 Read the following work and identify its narrative beats.
@@ -82,6 +86,19 @@ Output ONLY a JSON object:
 }}"""
 
 
+def _sha256_file(path: Path) -> str:
+    digest = hashlib.sha256()
+    with open(path, "rb") as fh:
+        for chunk in iter(lambda: fh.read(1024 * 1024), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _safe_work_name(work_name: str) -> str:
+    """Map a corpus work identifier to one filename component."""
+    return work_name.replace("/", "_").replace("\\", "_")
+
+
 def reassemble_work(
     paragraphs: list[dict],
     work_name: str,
@@ -100,11 +117,13 @@ def reassemble_work(
     for p in paragraphs:
         m = pattern.match(p["id"])
         if m:
-            work_paras.append({
-                "id": p["id"],
-                "text": p["text"],
-                "index": int(m.group(1)),
-            })
+            work_paras.append(
+                {
+                    "id": p["id"],
+                    "text": p["text"],
+                    "index": int(m.group(1)),
+                }
+            )
     work_paras.sort(key=lambda x: x["index"])
     return work_paras
 
@@ -130,8 +149,8 @@ def sample_long_work(
 
     start = paragraphs[:start_count]
     mid_begin = (n - mid_count) // 2
-    middle = paragraphs[mid_begin:mid_begin + mid_count]
-    end = paragraphs[n - end_count:]
+    middle = paragraphs[mid_begin : mid_begin + mid_count]
+    end = paragraphs[n - end_count :]
 
     sampled = start + middle + end
     indices = (
@@ -152,8 +171,8 @@ def format_work_text(paragraphs: list[dict]) -> str:
 
 def _find_claude_cli() -> str:
     """Find the claude CLI executable."""
-    import shutil
     import os
+    import shutil
 
     # Try PATH first
     found = shutil.which("claude")
@@ -171,15 +190,14 @@ def _find_claude_cli() -> str:
             return c
 
     raise FileNotFoundError(
-        "Could not find 'claude' CLI. "
-        "Install with: npm install -g @anthropic-ai/claude-code"
+        "Could not find 'claude' CLI. Install with: npm install -g @anthropic-ai/claude-code"
     )
 
 
 def call_claude(
     prompt: str,
     system_prompt: str,
-    model: str = "opus",
+    model: str = DEFAULT_BEAT_MODEL,
 ) -> str:
     """Call Claude CLI in non-interactive mode.
 
@@ -199,8 +217,12 @@ def call_claude(
     # Write system prompt to a temp file to avoid shell argument length limits
     import os
     import tempfile
+
     sys_prompt_file = tempfile.NamedTemporaryFile(
-        mode="w", suffix=".txt", delete=False, encoding="utf-8",
+        mode="w",
+        suffix=".txt",
+        delete=False,
+        encoding="utf-8",
     )
     sys_prompt_file.write(system_prompt)
     sys_prompt_file.close()
@@ -208,9 +230,12 @@ def call_claude(
     cmd = [
         claude_bin,
         "-p",
-        "--output-format", "text",
-        "--model", model,
-        "--system-prompt-file", sys_prompt_file.name,
+        "--output-format",
+        "text",
+        "--model",
+        model,
+        "--system-prompt-file",
+        sys_prompt_file.name,
     ]
 
     # Remove ANTHROPIC_API_KEY from env so Claude CLI uses Max subscription
@@ -235,9 +260,7 @@ def call_claude(
         pass
 
     if result.returncode != 0:
-        raise RuntimeError(
-            f"Claude CLI failed (exit {result.returncode}): {result.stderr[:500]}"
-        )
+        raise RuntimeError(f"Claude CLI failed (exit {result.returncode}): {result.stderr[:500]}")
 
     response = result.stdout.strip()
     if not response:
@@ -276,7 +299,7 @@ def extract_json_from_response(text: str) -> dict:
 def extract_beats_for_work(
     paragraphs: list[dict],
     work_name: str,
-    model: str = "sonnet",
+    model: str = DEFAULT_BEAT_MODEL,
 ) -> dict:
     """Extract beats from a single work.
 
@@ -336,13 +359,15 @@ def extract_beats_for_work(
         if layer not in ("surface", "epistemic"):
             layer = "surface"
 
-        beats.append({
-            "beat_type": beat_type,
-            "paragraph_index": original_idx,
-            "normalized_position": round(normalized_position, 4),
-            "description": b.get("description", ""),
-            "layer": layer,
-        })
+        beats.append(
+            {
+                "beat_type": beat_type,
+                "paragraph_index": original_idx,
+                "normalized_position": round(normalized_position, 4),
+                "description": b.get("description", ""),
+                "layer": layer,
+            }
+        )
 
     # Sort by position
     beats.sort(key=lambda x: x["normalized_position"])
@@ -364,48 +389,76 @@ def _process_single_work(
     para_count: int,
     output_dir: Path,
     model: str,
+    source_corpus_sha256: str,
     index: int,
     total: int,
-) -> dict | None:
+) -> dict:
     """Process a single work. Called from thread pool or serial loop."""
     print(
         f"\n[{index}/{total}] {work_name} ({para_count} paragraphs)",
         file=sys.stderr,
     )
 
-    out_path = output_dir / f"{work_name}_beats.json"
+    out_path = output_dir / f"{_safe_work_name(work_name)}_beats.json"
     if out_path.exists():
-        print(f"  Already exists, skipping.", file=sys.stderr)
         with open(out_path, "r", encoding="utf-8") as f:
-            return json.load(f)
+            existing = json.load(f)
+        if existing.get("model") != model:
+            raise RuntimeError(
+                f"existing extraction for {work_name!r} uses a different or unknown model"
+            )
+        if existing.get("source_corpus_sha256") != source_corpus_sha256:
+            raise RuntimeError(
+                f"existing extraction for {work_name!r} comes from a different corpus"
+            )
+        print("  Verified existing extraction, skipping provider call.", file=sys.stderr)
+        return existing
 
     work_paras = reassemble_work(corpus, work_name)
     if not work_paras:
-        print(f"  WARNING: no paragraphs found, skipping.", file=sys.stderr)
-        return None
+        raise RuntimeError("no paragraphs found for discovered work")
 
     try:
         result = extract_beats_for_work(work_paras, work_name, model=model)
+        result["model"] = model
+        result["source_corpus_sha256"] = source_corpus_sha256
 
-        with open(out_path, "w", encoding="utf-8") as f:
-            json.dump(result, f, indent=2)
+        _write_json(out_path, result)
         print(
-            f"  Extracted {len(result['beats'])} beats "
-            f"(desire_type={result['desire_type']})",
+            f"  Extracted {len(result['beats'])} beats (desire_type={result['desire_type']})",
             file=sys.stderr,
         )
         return result
     except Exception as exc:
         print(f"  ERROR: {exc}", file=sys.stderr)
-        return None
+        raise RuntimeError(str(exc)) from exc
+
+
+def _write_json(path: Path, data: dict) -> None:
+    """Write JSON atomically so interrupted runs cannot leave valid-looking summaries."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temp_path = path.with_name(f".{path.name}.{os.getpid()}.tmp")
+    try:
+        with open(temp_path, "w", encoding="utf-8") as fh:
+            json.dump(data, fh, indent=2)
+            fh.write("\n")
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(temp_path, path)
+    finally:
+        try:
+            temp_path.unlink()
+        except FileNotFoundError:
+            pass
 
 
 def extract_all_beats(
     corpus_path: str | Path,
     output_dir: str | Path,
-    model: str = "sonnet",
+    model: str = DEFAULT_BEAT_MODEL,
     works: list[str] | None = None,
     max_workers: int = 1,
+    allow_partial: bool = False,
 ) -> list[dict]:
     """Extract beats from all works in the corpus.
 
@@ -415,6 +468,9 @@ def extract_all_beats(
         model: Claude model to use.
         works: Optional list of work names to process (default: all).
         max_workers: Number of parallel Claude calls (default: 1).
+        allow_partial: Acknowledge failures and write a partial summary instead
+            of failing the batch. Partial summaries cannot be materialized into
+            runtime beat templates.
 
     Returns:
         List of per-work beat dicts.
@@ -423,8 +479,13 @@ def extract_all_beats(
 
     output_dir = Path(output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
+    summary_path = output_dir / "_summary.json"
+    # A previous successful summary must never survive a failed retry and make
+    # the incomplete directory look materializable.
+    summary_path.unlink(missing_ok=True)
 
     print(f"Loading corpus from {corpus_path}...", file=sys.stderr)
+    source_corpus_sha256 = _sha256_file(Path(corpus_path))
     with open(corpus_path, "r", encoding="utf-8") as f:
         corpus = json.load(f)
 
@@ -435,24 +496,43 @@ def extract_all_beats(
         if m:
             name = m.group(1)
             work_names[name] = work_names.get(name, 0) + 1
+    safe_names = [_safe_work_name(name) for name in work_names]
+    if len(safe_names) != len(set(safe_names)):
+        raise ValueError("work names collide after filesystem-safe normalization")
 
+    if max_workers < 1:
+        raise ValueError("max_workers must be at least 1")
+
+    failures: list[dict[str, str]] = []
     if works:
+        requested = sorted(set(works))
+        for missing in sorted(set(requested) - set(work_names)):
+            failures.append({"work": missing, "error": "requested work not found in corpus"})
         work_names = {w: c for w, c in work_names.items() if w in works}
 
     work_list = sorted(work_names.items(), key=lambda x: x[1])
     total = len(work_list)
     print(f"Found {total} works to process (max_workers={max_workers})", file=sys.stderr)
 
-    results = []
+    results: list[dict] = []
 
     if max_workers <= 1:
         # Serial mode
         for i, (work_name, para_count) in enumerate(work_list):
-            result = _process_single_work(
-                corpus, work_name, para_count, output_dir, model, i + 1, total,
-            )
-            if result:
+            try:
+                result = _process_single_work(
+                    corpus,
+                    work_name,
+                    para_count,
+                    output_dir,
+                    model,
+                    source_corpus_sha256,
+                    i + 1,
+                    total,
+                )
                 results.append(result)
+            except Exception as exc:
+                failures.append({"work": work_name, "error": str(exc)})
     else:
         # Parallel mode
         futures = {}
@@ -460,21 +540,55 @@ def extract_all_beats(
             for i, (work_name, para_count) in enumerate(work_list):
                 future = pool.submit(
                     _process_single_work,
-                    corpus, work_name, para_count, output_dir, model, i + 1, total,
+                    corpus,
+                    work_name,
+                    para_count,
+                    output_dir,
+                    model,
+                    source_corpus_sha256,
+                    i + 1,
+                    total,
                 )
                 futures[future] = work_name
 
             for future in as_completed(futures):
-                result = future.result()
-                if result:
+                work_name = futures[future]
+                try:
+                    result = future.result()
                     results.append(result)
+                except Exception as exc:
+                    failures.append({"work": work_name, "error": str(exc)})
+
+    results.sort(key=lambda result: result["work"])
+    failures.sort(key=lambda failure: failure["work"])
+
+    failures_path = output_dir / "_failures.json"
+    failure_report = {
+        "schema_version": HOLLER_ML_SCHEMA_VERSION,
+        "status": "failed" if failures else "complete",
+        "failures": failures,
+    }
+    _write_json(failures_path, failure_report)
+
+    if failures and not allow_partial:
+        failed_works = ", ".join(failure["work"] for failure in failures)
+        raise RuntimeError(
+            f"beat extraction failed for {len(failures)} work(s): {failed_works}; "
+            f"details: {failures_path}"
+        )
 
     # Write summary
-    summary_path = output_dir / "_summary.json"
     summary = {
+        "schema_version": HOLLER_ML_SCHEMA_VERSION,
+        "status": "partial" if failures else "complete",
+        "works_requested": total + sum(
+            failure["error"] == "requested work not found in corpus" for failure in failures
+        ),
         "works_processed": len(results),
         "total_beats": sum(len(r["beats"]) for r in results),
         "model": model,
+        "source_corpus_sha256": source_corpus_sha256,
+        "failures": failures,
         "works": [
             {
                 "work": r["work"],
@@ -484,12 +598,10 @@ def extract_all_beats(
             for r in results
         ],
     }
-    with open(summary_path, "w", encoding="utf-8") as f:
-        json.dump(summary, f, indent=2)
+    _write_json(summary_path, summary)
 
     print(
-        f"\nDone. {len(results)} works, "
-        f"{sum(len(r['beats']) for r in results)} total beats.",
+        f"\nDone. {len(results)} works, {sum(len(r['beats']) for r in results)} total beats.",
         file=sys.stderr,
     )
     return results

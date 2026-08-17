@@ -10,6 +10,7 @@ Changes vs v2:
 
 Reads from ../training_data_v2/, writes to ../training_data_v3/. Idempotent.
 """
+
 import json
 import re
 from collections import Counter
@@ -32,41 +33,53 @@ SYS_TEMPLATE = (
 # Manual truncation strips (assistant tail). Each entry: (file, 1-indexed line) -> suffix.
 # Audited individually; spare:549's all-caps tail is intentional body text and is NOT here.
 TRUNCATIONS = {
-    ("complex.jsonl", 30):       " Chapter 5",
-    ("complex.jsonl", 150):      " Chapter 17 THE CHALLENGE",
-    ("complex.jsonl", 413):      " XXIX Autarch of the Commonwealth",
-    ("complex.jsonl", 467):      " XXV Typhon and Piaton",
-    ("complex.jsonl", 562):      " Part IV The Battle with the Ogre",
-    ("exclamatory.jsonl", 499):  " 13",
-    ("exclamatory.jsonl", 586):  " Chapter 8 THE CULTELLARII",
-    ("exclamatory.jsonl", 743):  " I Master of the House of Chains",
-    ("exclamatory.jsonl", 757):  " Part IV The Plowing of the Fish",
-    ("exclamatory.jsonl", 759):  " XXIV The Corpse",
-    ("rhythmic.jsonl", 1):       " VI The Library of the Citadel",
-    ("rhythmic.jsonl", 57):      " Chapter 19 THE BOTANIC GARDENS",
-    ("rhythmic.jsonl", 87):      " XXXI The Sand Garden",
-    ("rhythmic.jsonl", 411):     " Chapter 32 THE PLAY",
-    ("rhythmic.jsonl", 506):     " STORY NOTES",
-    ("rhythmic.jsonl", 556):     " XXVII On High Paths",
-    ("rhythmic.jsonl", 774):     " Chapter 4",
-    ("spare.jsonl", 36):         " XX The Circle of the Sorcerers",
-    ("spare.jsonl", 240):        " Part I The Redoubt of the Magicians",
-    ("spare.jsonl", 445):        " Part I Early Summer and Her Son",
-    ("spare.jsonl", 521):        " XXVI The Eyes of the World",
-    ("spare.jsonl", 726):        " II The Living Soldier",
-    ("spare.jsonl", 761):        " XX Patrol",
+    ("complex.jsonl", 30): " Chapter 5",
+    ("complex.jsonl", 150): " Chapter 17 THE CHALLENGE",
+    ("complex.jsonl", 413): " XXIX Autarch of the Commonwealth",
+    ("complex.jsonl", 467): " XXV Typhon and Piaton",
+    ("complex.jsonl", 562): " Part IV The Battle with the Ogre",
+    ("exclamatory.jsonl", 499): " 13",
+    ("exclamatory.jsonl", 586): " Chapter 8 THE CULTELLARII",
+    ("exclamatory.jsonl", 743): " I Master of the House of Chains",
+    ("exclamatory.jsonl", 757): " Part IV The Plowing of the Fish",
+    ("exclamatory.jsonl", 759): " XXIV The Corpse",
+    ("rhythmic.jsonl", 1): " VI The Library of the Citadel",
+    ("rhythmic.jsonl", 57): " Chapter 19 THE BOTANIC GARDENS",
+    ("rhythmic.jsonl", 87): " XXXI The Sand Garden",
+    ("rhythmic.jsonl", 411): " Chapter 32 THE PLAY",
+    ("rhythmic.jsonl", 506): " STORY NOTES",
+    ("rhythmic.jsonl", 556): " XXVII On High Paths",
+    ("rhythmic.jsonl", 774): " Chapter 4",
+    ("spare.jsonl", 36): " XX The Circle of the Sorcerers",
+    ("spare.jsonl", 240): " Part I The Redoubt of the Magicians",
+    ("spare.jsonl", 445): " Part I Early Summer and Her Son",
+    ("spare.jsonl", 521): " XXVI The Eyes of the World",
+    ("spare.jsonl", 726): " II The Living Soldier",
+    ("spare.jsonl", 761): " XX Patrol",
 }
 
 # Manually audited duplicate groups. Keep one per group (chosen below by cosine).
 DEDUPE_GROUPS = {
     "complex.jsonl": [
-        [36, 37], [80, 81], [94, 95], [136, 160], [186, 187], [189, 291],
-        [215, 216], [268, 269], [279, 280], [295, 296], [383, 586],
-        [425, 426], [447, 448], [606, 607], [611, 612],
+        [36, 37],
+        [80, 81],
+        [94, 95],
+        [136, 160],
+        [186, 187],
+        [189, 291],
+        [215, 216],
+        [268, 269],
+        [279, 280],
+        [295, 296],
+        [383, 586],
+        [425, 426],
+        [447, 448],
+        [606, 607],
+        [611, 612],
     ],
     "exclamatory.jsonl": [[678, 679]],
-    "rhythmic.jsonl":    [[144, 145]],
-    "spare.jsonl":       [[77, 78]],
+    "rhythmic.jsonl": [[144, 145]],
+    "spare.jsonl": [[77, 78]],
 }
 
 WORD_RE = re.compile(r"[A-Za-z0-9'-]+")
@@ -97,11 +110,13 @@ def restructure(src_file: Path, dst_file: Path) -> dict:
     with src_file.open() as fh:
         for line_no, line in enumerate(fh, 1):
             r = json.loads(line)
-            records.append({
-                "line": line_no,
-                "user": r["messages"][0]["content"],
-                "asst": r["messages"][1]["content"],
-            })
+            records.append(
+                {
+                    "line": line_no,
+                    "user": r["messages"][0]["content"],
+                    "asst": r["messages"][1]["content"],
+                }
+            )
     n_in = len(records)
 
     # Apply truncation strips. Fail loud if expected suffix doesn't match.
@@ -114,7 +129,7 @@ def restructure(src_file: Path, dst_file: Path) -> dict:
         if not r["asst"].endswith(suffix):
             raise ValueError(
                 f"{key}: expected suffix {suffix!r} but assistant ends with "
-                f"...{r['asst'][-len(suffix) - 20:]!r}"
+                f"...{r['asst'][-len(suffix) - 20 :]!r}"
             )
         r["asst"] = r["asst"][: -len(suffix)].rstrip()
         n_truncated += 1
@@ -149,13 +164,15 @@ def restructure(src_file: Path, dst_file: Path) -> dict:
         if r["cos"] > COSINE_FILTER:
             n_cos_dropped += 1
             continue
-        out.append({
-            "messages": [
-                {"role": "system",    "content": sys_prompt},
-                {"role": "user",      "content": r["focal"]},
-                {"role": "assistant", "content": r["asst"]},
-            ]
-        })
+        out.append(
+            {
+                "messages": [
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": r["focal"]},
+                    {"role": "assistant", "content": r["asst"]},
+                ]
+            }
+        )
 
     dst_file.parent.mkdir(parents=True, exist_ok=True)
     with dst_file.open("w") as fh:

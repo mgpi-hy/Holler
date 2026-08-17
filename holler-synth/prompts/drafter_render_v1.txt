@@ -1,0 +1,3 @@
+Render the supplied content representation as a plausible first-draft paragraph in HOLLER's neutral drafter distribution.
+
+Preserve every fact, action, entity, numeral, quotation, point of view, and tense. Use clear competent prose and approximately the requested length. Do not imitate or mention any author, work, corpus, target register, or training process. Do not add literary ornament merely to improve style. Output only the paragraph, with no label, preamble, markdown, or commentary.

@@ -7,9 +7,9 @@ use crate::json_utils::extract_json_object;
 use crate::loom::{Loom, Selector};
 use crate::prompts::outlining;
 use crate::types::{
-    Beat, BeatLayer, BeatTemplate, BeatType, CausalConnector, Character, CharacterId, CharacterRole,
-    DesireType, ModelId, Motif, MotifId, PacingProfile, Scene, SceneId, SceneRole, StoryMap,
-    StoryMetadata, Thread, ThreadId,
+    Beat, BeatLayer, BeatTemplate, BeatType, CausalConnector, Character, CharacterId,
+    CharacterRole, DesireType, ModelId, Motif, MotifId, PacingProfile, Scene, SceneId, SceneRole,
+    StoryMap, StoryMetadata, Thread, ThreadId,
 };
 
 /// Implements Stages 1+2: Outlining and Story Map Construction.
@@ -154,7 +154,7 @@ impl Outliner {
 
             info!(
                 scenes_after = story_map.scenes.len(),
-                estimated_paragraphs = running_total.min(max_paragraphs as usize),
+                estimated_paragraphs = running_total.min(max_paragraphs),
                 "outline trimmed to budget"
             );
         }
@@ -163,7 +163,10 @@ impl Outliner {
         // the premise's first sentence as a fallback; replace it with a
         // proper short title derived from premise + scaffold. If the call
         // fails, keep the fallback rather than blocking the pipeline.
-        match self.generate_title(&premise, story_map.plot_scaffold.as_ref()).await {
+        match self
+            .generate_title(&premise, story_map.plot_scaffold.as_ref())
+            .await
+        {
             Ok(title) => {
                 info!(title = %title, "title generated");
                 story_map.metadata.title = title;
@@ -260,7 +263,9 @@ subtitles. Reply with strict JSON: {\"title\": \"...\"}.";
     async fn generate_premise(&self, prompt: &str) -> Result<String, HollerError> {
         let request = CompletionRequest {
             model: self.author_model.clone(),
-            system_prompt: Some(outlining::premise_system_for(crate::frames::for_id(self.frame))),
+            system_prompt: Some(outlining::premise_system_for(crate::frames::for_id(
+                self.frame,
+            ))),
             messages: vec![Message {
                 role: Role::User,
                 content: format!(
@@ -313,14 +318,22 @@ subtitles. Reply with strict JSON: {\"title\": \"...\"}.";
         let max_attempts = self.plot_check_retries + 1;
 
         for attempt in 0..max_attempts {
-            info!(attempt = attempt + 1, max_attempts, "outline development attempt");
+            info!(
+                attempt = attempt + 1,
+                max_attempts, "outline development attempt"
+            );
 
             let outline_json = self
-                .develop_outline(&premise, target_length, registers, Some(scaffold), &retry_context)
+                .develop_outline(
+                    premise,
+                    target_length,
+                    registers,
+                    Some(scaffold),
+                    &retry_context,
+                )
                 .await?;
 
-            let mut story_map =
-                parse_story_map(&outline_json, premise, target_length, registers)?;
+            let mut story_map = parse_story_map(&outline_json, premise, target_length, registers)?;
             // Attach scaffold before PlotCheck runs (forced_choice validator
             // needs it).
             story_map.plot_scaffold = Some(scaffold.clone());
@@ -384,7 +397,7 @@ subtitles. Reply with strict JSON: {\"title\": \"...\"}.";
         // Derive scene/paragraph budget from target word count.
         // ~150 words per paragraph is a reasonable estimate for literary fiction.
         let total_paragraphs = (target_length / 150).max(3);
-        let max_scenes = (total_paragraphs / 2).max(1).min(12);
+        let max_scenes = (total_paragraphs / 2).clamp(1, 12);
 
         // Build optional constraint sections
         let mut optional_sections = String::new();
@@ -602,10 +615,7 @@ pub fn parse_story_map(
                     .and_then(|v| v.as_str())
                     .unwrap_or("")
                     .to_string(),
-                foil_of: c
-                    .get("foil_of")
-                    .and_then(|v| v.as_str())
-                    .map(String::from),
+                foil_of: c.get("foil_of").and_then(|v| v.as_str()).map(String::from),
                 foil_pressure: c
                     .get("foil_pressure")
                     .and_then(|v| v.as_str())
@@ -783,10 +793,10 @@ pub fn parse_story_map(
             if let Some(scene) = scenes.iter_mut().find(|s| s.id == planted_in) {
                 scene.foreshadowing_plants.push(tid.clone());
             }
-            if let Some(ref paid_scene_id) = paid_off_in {
-                if let Some(scene) = scenes.iter_mut().find(|s| &s.id == paid_scene_id) {
-                    scene.foreshadowing_payoffs.push(tid.clone());
-                }
+            if let Some(ref paid_scene_id) = paid_off_in
+                && let Some(scene) = scenes.iter_mut().find(|s| &s.id == paid_scene_id)
+            {
+                scene.foreshadowing_payoffs.push(tid.clone());
             }
 
             threads.push(Thread {
@@ -968,9 +978,7 @@ pub fn parse_story_map(
     };
     let climax_floor = ((avg_non_climax * 1.5).ceil() as u32).max(4);
     for scene in scenes.iter_mut() {
-        if scene.scene_role == SceneRole::Climax
-            && scene.estimated_paragraphs < climax_floor
-        {
+        if scene.scene_role == SceneRole::Climax && scene.estimated_paragraphs < climax_floor {
             warn!(
                 llm_value = scene.estimated_paragraphs,
                 floor = climax_floor,
@@ -1003,7 +1011,10 @@ pub fn parse_story_map(
             }
             let is_spine_critical = matches!(
                 scene.scene_role,
-                SceneRole::Complication | SceneRole::Midpoint | SceneRole::Crisis | SceneRole::Climax
+                SceneRole::Complication
+                    | SceneRole::Midpoint
+                    | SceneRole::Crisis
+                    | SceneRole::Climax
             );
             if is_spine_critical && scene.stakes_delta.is_empty() {
                 warn!(
@@ -1014,13 +1025,13 @@ pub fn parse_story_map(
             }
         }
     }
-    if let Some(ref scaffold) = plot_scaffold {
-        if scaffold.irreversibility_test.is_empty() {
-            warn!(
-                "plot_scaffold present but irreversibility_test is empty; \
+    if let Some(ref scaffold) = plot_scaffold
+        && scaffold.irreversibility_test.is_empty()
+    {
+        warn!(
+            "plot_scaffold present but irreversibility_test is empty; \
                  climax action has not been operationalized"
-            );
-        }
+        );
     }
 
     // Post-parse validation: warn when a Foil character's introduction scene
@@ -1040,15 +1051,15 @@ pub fn parse_story_map(
                 .enumerate()
                 .find(|(_, s)| s.characters_present.contains(foil_id));
 
-            if let Some((scene_idx, intro_scene)) = intro {
-                if intro_scene.required_outcomes.is_empty() {
-                    warn!(
-                        scene_index = scene_idx,
-                        foil_name = %foil_name,
-                        "foil character introduction scene has empty required_outcomes; \
-                         scene may introduce the foil without establishing what they will say or do"
-                    );
-                }
+            if let Some((scene_idx, intro_scene)) = intro
+                && intro_scene.required_outcomes.is_empty()
+            {
+                warn!(
+                    scene_index = scene_idx,
+                    foil_name = %foil_name,
+                    "foil character introduction scene has empty required_outcomes; \
+                     scene may introduce the foil without establishing what they will say or do"
+                );
             }
         }
     }
@@ -1149,7 +1160,7 @@ fn parse_plot_scaffold(value: &serde_json::Value) -> Option<crate::types::PlotSc
         .and_then(|v| v.as_array())
         .map(|arr| {
             arr.iter()
-                .filter_map(|n| {
+                .map(|n| {
                     let role = parse_scene_role(n.get("role").and_then(|v| v.as_str()));
                     let summary = n
                         .get("summary")
@@ -1159,11 +1170,11 @@ fn parse_plot_scaffold(value: &serde_json::Value) -> Option<crate::types::PlotSc
                     let causal_connector_to_next = parse_causal_connector(
                         n.get("causal_connector_to_next").and_then(|v| v.as_str()),
                     );
-                    Some(SpineNode {
+                    SpineNode {
                         role,
                         summary,
                         causal_connector_to_next,
-                    })
+                    }
                 })
                 .collect()
         })

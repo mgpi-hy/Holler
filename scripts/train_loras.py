@@ -1,8 +1,7 @@
 """Upload training files and submit LoRA fine-tune jobs to Together AI."""
+
 import json
 import os
-import sys
-import time
 from pathlib import Path
 
 import together
@@ -59,7 +58,7 @@ for reg in REGISTERS:
         continue
 
     # Submit fine-tune job
-    print(f"Submitting fine-tune job...")
+    print("Submitting fine-tune job...")
     try:
         resp = client.fine_tuning.create(
             training_file=file_id,
@@ -94,9 +93,9 @@ for reg in REGISTERS:
     registry["adapters"].append(entry)
     with open(REGISTRY_PATH, "w") as f:
         json.dump(registry, f, indent=2)
-    print(f"  saved to registry")
+    print("  saved to registry")
 
 print("\n=== All jobs submitted ===")
 print(f"Registry: {REGISTRY_PATH}")
 print("\nPoll status with:")
-print(f"  python scripts/poll_training.py")
+print("  python scripts/poll_training.py")

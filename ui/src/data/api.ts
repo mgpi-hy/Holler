@@ -57,7 +57,7 @@ export type StoryLog = {
 
 export type ReviewIssue = {
   id: string;
-  severity: 'major' | 'moderate' | 'minor';
+  severity: 'critical' | 'major' | 'minor';
   paragraphs: string[];
   description: string;
   agreementCount: number;
@@ -125,8 +125,8 @@ export function fetchProjects() {
   return json<ProjectSummary[]>('/api/projects');
 }
 
-export function fetchProject(id: string) {
-  return json<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`);
+export function fetchProject(id: string, signal?: AbortSignal) {
+  return json<ProjectDetail>(`/api/projects/${encodeURIComponent(id)}`, { signal });
 }
 
 export function startRun(request: RunRequest) {

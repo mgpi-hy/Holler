@@ -65,9 +65,9 @@ pub fn detect_format(path: &Path) -> IngestFormat {
 
 /// Build a paragraph ID string: `{work_slug}_{hash8}_{index:04}`.
 /// work_slug = work title lowercased, spaces -> underscores, truncated to 20 chars.
-/// hash8 = first 8 chars of SHA-256 of the full work title, to disambiguate
-/// titles that truncate identically (e.g. "The Brothers Karamazov" vs "...II").
-pub fn make_paragraph_id(work: &str, index: usize) -> CorpusParagraphId {
+/// hash8 = first 8 chars of SHA-256 of author + full work title, so two
+/// authors with the same title cannot overwrite one another.
+pub fn make_paragraph_id(author: &str, work: &str, index: usize) -> CorpusParagraphId {
     let slug: String = work
         .to_lowercase()
         .chars()
@@ -75,8 +75,16 @@ pub fn make_paragraph_id(work: &str, index: usize) -> CorpusParagraphId {
         .filter(|c| c.is_alphanumeric() || *c == '_')
         .take(20)
         .collect();
-    let hash = &sha256_hex(work)[..8];
+    let hash = &sha256_hex(&format!("{author}\0{work}"))[..8];
     CorpusParagraphId(format!("{}_{}_{:04}", slug, hash, index))
+}
+
+/// Stable corpus/work identifier for idempotent re-ingestion.
+pub fn make_corpus_id(author: &str, work: &str) -> CorpusId {
+    CorpusId(format!(
+        "work_{}",
+        &sha256_hex(&format!("{author}\0{work}"))[..16]
+    ))
 }
 
 /// Compute SHA-256 hex digest of a string.
@@ -85,4 +93,29 @@ pub fn sha256_hex(text: &str) -> String {
     let mut hasher = Sha256::new();
     hasher.update(text.as_bytes());
     format!("{:x}", hasher.finalize())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn same_title_by_different_authors_has_distinct_ids() {
+        assert_ne!(
+            make_paragraph_id("Author One", "Collected Stories", 0),
+            make_paragraph_id("Author Two", "Collected Stories", 0)
+        );
+        assert_ne!(
+            make_corpus_id("Author One", "Collected Stories"),
+            make_corpus_id("Author Two", "Collected Stories")
+        );
+    }
+
+    #[test]
+    fn ids_are_stable() {
+        assert_eq!(
+            make_paragraph_id("Author", "Work", 7),
+            make_paragraph_id("Author", "Work", 7)
+        );
+    }
 }

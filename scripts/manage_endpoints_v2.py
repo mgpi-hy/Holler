@@ -7,6 +7,7 @@ Usage:
     python scripts/manage_endpoints_v2.py status    # Show current state
     python scripts/manage_endpoints_v2.py delete    # Delete all endpoints
 """
+
 import json
 import os
 import sys
@@ -111,7 +112,7 @@ def cmd_stop():
         print(f"Stopping {reg}...")
         try:
             client.endpoints.update(endpoint_id=ep["id"], state="STOPPED")
-            print(f"  stopped")
+            print("  stopped")
         except Exception as e:
             print(f"  failed: {e}")
 
@@ -140,7 +141,7 @@ def cmd_delete():
             client.endpoints.delete(ep["id"])
             del endpoints[reg]
             save_endpoints(endpoints)
-            print(f"  deleted")
+            print("  deleted")
         except Exception as e:
             print(f"  failed: {e}")
 
@@ -151,7 +152,13 @@ if __name__ == "__main__":
         sys.exit(1)
 
     cmd = sys.argv[1]
-    cmds = {"create": cmd_create, "start": cmd_start, "stop": cmd_stop, "status": cmd_status, "delete": cmd_delete}
+    cmds = {
+        "create": cmd_create,
+        "start": cmd_start,
+        "stop": cmd_stop,
+        "status": cmd_status,
+        "delete": cmd_delete,
+    }
     if cmd not in cmds:
         print(f"Unknown command: {cmd}")
         print(f"Available: {', '.join(cmds)}")

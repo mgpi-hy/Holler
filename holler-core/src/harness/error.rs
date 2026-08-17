@@ -41,6 +41,7 @@ impl HollerError {
                     status: 500 | 502 | 503 | 504,
                     ..
                 }
+                | HollerError::ClientError { status: 503, .. }
                 | HollerError::Network(_)
         )
     }

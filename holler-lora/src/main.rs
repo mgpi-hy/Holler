@@ -207,20 +207,20 @@ async fn run(cli: Cli) -> Result<(), Box<dyn std::error::Error>> {
             }
 
             // If completed, update the registry with the adapter model ID.
-            if job.is_completed() {
-                if let Some(ref output_name) = job.output_name {
-                    let mut reg = AdapterRegistry::load(&registry)?;
-                    let updated = reg.update_job_status(&job_id, &job.status, Some(output_name));
-                    if updated {
-                        reg.save(&registry)?;
-                        println!("Registry updated: adapter_model_id = {}", output_name);
-                    } else {
-                        println!(
-                            "Note: job {} not found in local registry ({})",
-                            job_id,
-                            registry.display()
-                        );
-                    }
+            if job.is_completed()
+                && let Some(ref output_name) = job.output_name
+            {
+                let mut reg = AdapterRegistry::load(&registry)?;
+                let updated = reg.update_job_status(&job_id, &job.status, Some(output_name));
+                if updated {
+                    reg.save(&registry)?;
+                    println!("Registry updated: adapter_model_id = {}", output_name);
+                } else {
+                    println!(
+                        "Note: job {} not found in local registry ({})",
+                        job_id,
+                        registry.display()
+                    );
                 }
             }
         }

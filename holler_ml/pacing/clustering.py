@@ -1,18 +1,25 @@
 """Cluster works by pacing shape using UMAP + HDBSCAN (or KMeans fallback)."""
+
 from __future__ import annotations
 
+import math
 import sys
 import warnings
 from typing import Any
 
 import numpy as np
 
-from holler_ml.pacing.profiler import _FEATURE_NAMES
+from holler_ml.pacing.profiler import _FEATURE_NAMES, RUNTIME_PACING_FEATURES
+from holler_ml.schema import HOLLER_ML_SCHEMA_VERSION
+
+PACING_RANDOM_SEED = 42
+PACING_N_JOBS = 1
 
 # Optional heavy dependencies
 try:
-    import umap as _umap_mod
     import hdbscan as _hdbscan_mod
+    import umap as _umap_mod
+
     _HAS_UMAP_HDBSCAN = True
 except ImportError:
     _HAS_UMAP_HDBSCAN = False
@@ -21,6 +28,7 @@ except ImportError:
 # ---------------------------------------------------------------------------
 # Resampling
 # ---------------------------------------------------------------------------
+
 
 def resample_curves(
     work_curves: dict[str, dict],
@@ -48,7 +56,8 @@ def resample_curves(
     work_names: list[str] = []
     rows: list[np.ndarray] = []
 
-    for work_name, work_data in work_curves.items():
+    for work_name in sorted(work_curves):
+        work_data = work_curves[work_name]
         curve_vecs: list[np.ndarray] = []
 
         for feat_name in _FEATURE_NAMES:
@@ -87,17 +96,20 @@ def resample_curves(
 # Clustering
 # ---------------------------------------------------------------------------
 
+
 def cluster_pacing_shapes(
     work_names: list[str],
     feature_matrix: np.ndarray,
     min_cluster_size: int = 3,
     n_components: int = 5,
+    random_state: int = PACING_RANDOM_SEED,
+    n_jobs: int = PACING_N_JOBS,
 ) -> dict:
     """Cluster works by pacing shape using UMAP + HDBSCAN (or KMeans fallback).
 
     Follows the pattern of holler_ml/clustering/engine.py:
     1. StandardScaler
-    2. UMAP reduction (if available, else PCA)
+    2. UMAP reduction when available and the dataset is large enough
     3. HDBSCAN clustering (if available, else KMeans with k=3)
     4. Assign noise to nearest centroid
 
@@ -123,8 +135,44 @@ def cluster_pacing_shapes(
     from sklearn.preprocessing import StandardScaler
 
     n = len(work_names)
+    if feature_matrix.ndim != 2:
+        raise ValueError("feature_matrix must be two-dimensional")
+    if feature_matrix.shape[0] != n:
+        raise ValueError("feature_matrix rows must match work_names")
+    if min_cluster_size < 2:
+        raise ValueError("min_cluster_size must be at least 2")
+    if n_components < 2:
+        raise ValueError("n_components must be at least 2")
+    if n_jobs != 1:
+        raise ValueError("pacing clustering requires n_jobs=1 for reproducible seeded fitting")
     if n == 0:
-        return {"work_assignments": [], "cluster_templates": {}, "n_clusters": 0}
+        return {
+            "work_assignments": [],
+            "cluster_templates": {},
+            "n_clusters": 0,
+            "fit_state": {
+                "algorithm": "empty",
+                "random_seed": random_state,
+                "n_jobs": n_jobs,
+                "input_dimensions": 0,
+                "requested_components": n_components,
+                "effective_components": 0,
+            },
+        }
+    if n == 1:
+        return {
+            "work_assignments": [{"work": work_names[0], "cluster": 0}],
+            "cluster_templates": {},
+            "n_clusters": 1,
+            "fit_state": {
+                "algorithm": "single_cluster",
+                "random_seed": random_state,
+                "n_jobs": n_jobs,
+                "input_dimensions": int(feature_matrix.shape[1]),
+                "requested_components": n_components,
+                "effective_components": 0,
+            },
+        }
 
     # 1. Scale
     scaler = StandardScaler()
@@ -143,7 +191,8 @@ def cluster_pacing_shapes(
         reducer = _umap_mod.UMAP(
             n_components=effective_n_components,
             metric="euclidean",
-            random_state=42,
+            random_state=random_state,
+            n_jobs=n_jobs,
             low_memory=False,
         )
         reduced: np.ndarray = reducer.fit_transform(scaled)
@@ -156,6 +205,7 @@ def cluster_pacing_shapes(
         clusterer = _hdbscan_mod.HDBSCAN(
             min_cluster_size=min_cluster_size,
             prediction_data=True,
+            core_dist_n_jobs=n_jobs,
         )
         clusterer.fit(reduced)
         raw_labels: np.ndarray = clusterer.labels_
@@ -169,6 +219,7 @@ def cluster_pacing_shapes(
 
         # 4. Assign noise to nearest centroid
         labels = _assign_noise(raw_labels, reduced)
+        algorithm = "umap_hdbscan"
     else:
         # Fallback: KMeans
         if _HAS_UMAP_HDBSCAN:
@@ -185,28 +236,40 @@ def cluster_pacing_shapes(
 
         from sklearn.cluster import KMeans
 
-        k = max(2, min(3, n))
-        kmeans = KMeans(n_clusters=k, random_state=42, n_init="auto")
+        k = min(3, n)
+        kmeans = KMeans(n_clusters=k, random_state=random_state, n_init="auto")
         labels = kmeans.fit_predict(scaled).astype(np.int64)
+        algorithm = "kmeans"
 
     unique_labels = sorted(set(labels.tolist()))
     n_clusters = len(unique_labels)
 
     work_assignments = [
-        {"work": name, "cluster": int(label)}
-        for name, label in zip(work_names, labels.tolist())
+        {"work": name, "cluster": int(label)} for name, label in zip(work_names, labels.tolist())
     ]
 
     return {
         "work_assignments": work_assignments,
         "cluster_templates": {},  # populated by compute_cluster_templates
         "n_clusters": n_clusters,
+        "fit_state": {
+            "algorithm": algorithm,
+            "random_seed": random_state,
+            "n_jobs": n_jobs,
+            "input_dimensions": int(feature_matrix.shape[1]),
+            "requested_components": n_components,
+            "effective_components": effective_n_components,
+            "min_cluster_size": min_cluster_size,
+            "metric": "euclidean",
+            "standard_scaler": True,
+        },
     }
 
 
 # ---------------------------------------------------------------------------
 # Noise assignment (mirrors engine.py)
 # ---------------------------------------------------------------------------
+
 
 def _assign_noise(
     labels: np.ndarray,
@@ -231,13 +294,13 @@ def _assign_noise(
     if not noise_mask.any():
         return labels
 
-    centroids = np.stack([
-        reduced[labels == c].mean(axis=0) for c in unique_clusters
-    ])  # [K, n_components]
+    centroids = np.stack(
+        [reduced[labels == c].mean(axis=0) for c in unique_clusters]
+    )  # [K, n_components]
 
     noise_points = reduced[noise_mask]  # [M, n_components]
     diffs = noise_points[:, np.newaxis, :] - centroids[np.newaxis, :, :]
-    sq_dists = (diffs ** 2).sum(axis=2)
+    sq_dists = (diffs**2).sum(axis=2)
     nearest = sq_dists.argmin(axis=1)
 
     assigned = np.array([unique_clusters[i] for i in nearest], dtype=np.int64)
@@ -251,6 +314,7 @@ def _assign_noise(
 # ---------------------------------------------------------------------------
 # Template computation
 # ---------------------------------------------------------------------------
+
 
 def compute_cluster_templates(
     work_curves: dict[str, dict],
@@ -311,8 +375,7 @@ def compute_cluster_templates(
             if curve_rows:
                 mean_c = np.stack(curve_rows).mean(axis=0)
                 mean_curves[feat_name] = [
-                    (float(p), float(v))
-                    for p, v in zip(target_positions, mean_c)
+                    (float(p), float(v)) for p, v in zip(target_positions, mean_c)
                 ]
             else:
                 mean_curves[feat_name] = []
@@ -320,8 +383,7 @@ def compute_cluster_templates(
             if vel_rows:
                 mean_v = np.stack(vel_rows).mean(axis=0)
                 mean_velocity[feat_name] = [
-                    (float(p), float(v))
-                    for p, v in zip(target_vel_positions, mean_v)
+                    (float(p), float(v)) for p, v in zip(target_vel_positions, mean_v)
                 ]
             else:
                 mean_velocity[feat_name] = []
@@ -333,3 +395,56 @@ def compute_cluster_templates(
         }
 
     return templates
+
+
+def build_rust_pacing_profile(source_cluster: str | int, template: dict) -> dict:
+    """Convert a cluster template to the exact Rust ``PacingProfile`` JSON shape.
+
+    ``clause_density`` remains useful during shape clustering but is deliberately
+    omitted because it is not a field on ``holler_core::types::PacingTarget``.
+    All runtime curves must use identical positions so a target cannot silently
+    combine measurements from different points in the work.
+    """
+    mean_curves = template.get("mean_curves")
+    if not isinstance(mean_curves, dict):
+        raise ValueError("pacing template must contain mean_curves")
+
+    curves: dict[str, list] = {}
+    for feature_name in RUNTIME_PACING_FEATURES:
+        curve = mean_curves.get(feature_name)
+        if not isinstance(curve, list) or not curve:
+            raise ValueError(f"pacing template is missing runtime curve {feature_name!r}")
+        curves[feature_name] = curve
+
+    reference = curves[RUNTIME_PACING_FEATURES[0]]
+    for feature_name, curve in curves.items():
+        if len(curve) != len(reference):
+            raise ValueError("runtime pacing curves must have the same positions")
+        for ref_point, point in zip(reference, curve):
+            if len(ref_point) != 2 or len(point) != 2:
+                raise ValueError("runtime pacing curve points must be [position, value] pairs")
+            if not math.isclose(float(ref_point[0]), float(point[0]), abs_tol=1e-8):
+                raise ValueError("runtime pacing curves must have the same positions")
+
+    targets = []
+    previous_position = -math.inf
+    for index, (position, _reference_value) in enumerate(reference):
+        values = {
+            feature_name: float(curves[feature_name][index][1])
+            for feature_name in RUNTIME_PACING_FEATURES
+        }
+        position = float(position)
+        if not 0.0 <= position <= 1.0:
+            raise ValueError("runtime pacing target positions must be in [0, 1]")
+        if not math.isfinite(position) or not all(math.isfinite(value) for value in values.values()):
+            raise ValueError("runtime pacing targets must contain only finite numbers")
+        if position <= previous_position:
+            raise ValueError("runtime pacing target positions must be strictly increasing")
+        targets.append({"normalized_position": position, **values})
+        previous_position = position
+
+    return {
+        "schema_version": HOLLER_ML_SCHEMA_VERSION,
+        "source_cluster": f"pacing_cluster:{source_cluster}",
+        "targets": targets,
+    }

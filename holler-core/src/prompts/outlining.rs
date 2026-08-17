@@ -485,8 +485,7 @@ Output ONLY a JSON object:\n\
 Each summary must be 1-3 sentences. The Midpoint must explicitly tie \
 to the protagonist's misbelief. The Crisis must state the binary.";
 
-pub const CAUSAL_SPINE_SELECTION_CONTEXT: &str =
-    "Selecting the causal spine with the strongest flaw-driven midpoint \
+pub const CAUSAL_SPINE_SELECTION_CONTEXT: &str = "Selecting the causal spine with the strongest flaw-driven midpoint \
      and the hardest binary at the Crisis.";
 
 /// Sub-call 4: controlling idea and forced choice. Given all three
@@ -695,7 +694,10 @@ pub fn format_scaffold_section(scaffold: &crate::types::PlotScaffold) -> String 
         "- Controlling idea: {}\n",
         scaffold.controlling_idea
     ));
-    s.push_str(&format!("- Forced choice at climax: {}\n", scaffold.forced_choice));
+    s.push_str(&format!(
+        "- Forced choice at climax: {}\n",
+        scaffold.forced_choice
+    ));
     s.push_str(&format!(
         "- Protagonist: {} — misbelief: \"{}\"\n",
         scaffold.protagonist_name, scaffold.protagonist_misbelief
@@ -706,10 +708,7 @@ pub fn format_scaffold_section(scaffold: &crate::types::PlotScaffold) -> String 
     ));
     s.push_str("- Causal spine:\n");
     for node in &scaffold.causal_spine {
-        s.push_str(&format!(
-            "  * {:?}: {}\n",
-            node.role, node.summary
-        ));
+        s.push_str(&format!("  * {:?}: {}\n", node.role, node.summary));
     }
     s.push_str(
         "Populate the outline's characters and scenes to match this scaffold. \

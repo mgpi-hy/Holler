@@ -159,23 +159,23 @@ impl CoherencyChecker {
 
         for issue in issues {
             let record = ledger.get_paragraph(&issue.paragraph_id).await?;
-            if let Some(record) = record {
-                if record.current_version > 1 {
-                    // Roll back to the version before the current one
-                    let target_version = record.current_version - 1;
-                    ledger
-                        .rollback_paragraph(&issue.paragraph_id, target_version)
-                        .await?;
-                    rolled_back.push(issue.paragraph_id.clone());
+            if let Some(record) = record
+                && record.current_version > 1
+            {
+                // Roll back to the version before the current one
+                let target_version = record.current_version - 1;
+                ledger
+                    .rollback_paragraph(&issue.paragraph_id, target_version)
+                    .await?;
+                rolled_back.push(issue.paragraph_id.clone());
 
-                    info!(
-                        paragraph = %issue.paragraph_id,
-                        from_version = record.current_version,
-                        to_version = target_version,
-                        reason = %issue.description,
-                        "rolled back paragraph"
-                    );
-                }
+                info!(
+                    paragraph = %issue.paragraph_id,
+                    from_version = record.current_version,
+                    to_version = target_version,
+                    reason = %issue.description,
+                    "rolled back paragraph"
+                );
             }
         }
 

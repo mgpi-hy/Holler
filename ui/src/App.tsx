@@ -223,7 +223,7 @@ function App() {
   const [selectedIssueId, setSelectedIssueId] = useState('');
   const [targetLength, setTargetLength] = useState(5000);
   const [backendMode, setBackendMode] = useState<BackendMode>('claude-cli');
-  const [backendConfigPath, setBackendConfigPath] = useState('opus-4-7-sans-config.ron');
+  const [backendConfigPath, setBackendConfigPath] = useState('backends/claude-api.ron');
   const [frame, setFrame] = useState('auto');
   const [skipRevision, setSkipRevision] = useState(false);
   const [skipTargetedRevision, setSkipTargetedRevision] = useState(false);
@@ -282,7 +282,8 @@ function App() {
   useEffect(() => {
     if (!selectedProjectId || selectedProjectId === NEW_PROJECT_ID) return;
     setProjectError(null);
-    fetchProject(selectedProjectId)
+    const controller = new AbortController();
+    fetchProject(selectedProjectId, controller.signal)
       .then((nextProject) => {
         setProject(nextProject);
         setFrame(nextProject.frameOverride || nextProject.frame || 'auto');
@@ -290,7 +291,10 @@ function App() {
         setSceneRegisterOverrides(Object.fromEntries(nextProject.scenes.map((scene) => [scene.id, scene.register])));
         setSelectedIssueId(nextProject.editorIssues[0]?.id ?? '');
       })
-      .catch((error: Error) => setProjectError(error.message));
+      .catch((error: Error) => {
+        if (error.name !== 'AbortError') setProjectError(error.message);
+      });
+    return () => controller.abort();
   }, [selectedProjectId]);
 
   useEffect(() => {
@@ -1531,9 +1535,9 @@ function MetricBlock({ icon: Icon, label, value }: { icon: typeof Circle; label:
 
 function Severity({ severity }: { severity: ReviewIssue['severity'] }) {
   const color =
-    severity === 'major'
+    severity === 'critical'
       ? 'var(--color-red-semantic)'
-      : severity === 'moderate'
+      : severity === 'major'
         ? 'var(--color-amber-semantic)'
         : 'var(--color-blue-accent)';
   return (

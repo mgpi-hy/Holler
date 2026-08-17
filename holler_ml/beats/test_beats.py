@@ -1,32 +1,34 @@
 """Tests for beat extraction and template computation."""
+
 from __future__ import annotations
 
 import json
-import tempfile
-from pathlib import Path
-from unittest.mock import patch, MagicMock
+import sys
 
-import numpy as np
 import pytest
 
+from holler_ml.beats.__main__ import main as beats_main
+from holler_ml.beats.__main__ import run_pipeline as run_beats_pipeline
 from holler_ml.beats.extractor import (
     ALL_BEAT_TYPES,
     KINETIC_BEATS,
     STATIC_BEATS,
+    extract_all_beats,
+    extract_json_from_response,
+    format_work_text,
     reassemble_work,
     sample_long_work,
-    format_work_text,
-    extract_json_from_response,
 )
 from holler_ml.beats.templates import (
     compute_templates_by_desire_type,
+    materialize_templates,
     select_template_beats,
 )
-
 
 # ---------------------------------------------------------------------------
 # reassemble_work
 # ---------------------------------------------------------------------------
+
 
 class TestReassembleWork:
     def test_extracts_correct_work(self):
@@ -57,6 +59,7 @@ class TestReassembleWork:
 # ---------------------------------------------------------------------------
 # sample_long_work
 # ---------------------------------------------------------------------------
+
 
 class TestSampleLongWork:
     def test_short_work_unchanged(self):
@@ -90,6 +93,7 @@ class TestSampleLongWork:
 # format_work_text
 # ---------------------------------------------------------------------------
 
+
 class TestFormatWorkText:
     def test_numbered_paragraphs(self):
         paras = [
@@ -105,6 +109,7 @@ class TestFormatWorkText:
 # ---------------------------------------------------------------------------
 # extract_json_from_response
 # ---------------------------------------------------------------------------
+
 
 class TestExtractJson:
     def test_direct_json(self):
@@ -131,6 +136,7 @@ class TestExtractJson:
 # Beat type constants
 # ---------------------------------------------------------------------------
 
+
 class TestBeatTypes:
     def test_kinetic_count(self):
         assert len(KINETIC_BEATS) == 8
@@ -149,6 +155,7 @@ class TestBeatTypes:
 # ---------------------------------------------------------------------------
 # Templates
 # ---------------------------------------------------------------------------
+
 
 class TestComputeTemplates:
     def _make_extractions(self):
@@ -203,6 +210,21 @@ class TestComputeTemplates:
         # Aftermath appears in 1/2 works
         assert acq["beats"]["Aftermath"]["frequency"] == 0.5
 
+    def test_frequency_counts_distinct_works_not_repeated_occurrences(self):
+        extractions = [
+            {
+                "work": "one",
+                "desire_type": "Being",
+                "beats": [
+                    {"beat_type": "Recognition", "normalized_position": 0.1},
+                    {"beat_type": "Recognition", "normalized_position": 0.2},
+                ],
+            }
+        ]
+        stats = compute_templates_by_desire_type(extractions)["Being"]["beats"]["Recognition"]
+        assert stats["frequency"] == 1.0
+        assert stats["count"] == 2
+
     def test_empty_desire_type_excluded(self):
         extractions = [{"work": "w", "desire_type": "", "beats": []}]
         templates = compute_templates_by_desire_type(extractions)
@@ -241,3 +263,292 @@ class TestSelectTemplateBeats:
         }
         beats = select_template_beats(template, min_frequency=0.0, max_beats=5)
         assert len(beats) == 5
+
+
+class TestExtractionCompleteness:
+    def test_one_failed_work_blocks_summary(self, tmp_path, monkeypatch):
+        corpus_path = tmp_path / "corpus.json"
+        corpus_path.write_text(
+            json.dumps(
+                [
+                    {"id": "good_0000", "text": "one"},
+                    {"id": "bad_0000", "text": "two"},
+                ]
+            ),
+            encoding="utf-8",
+        )
+        output_dir = tmp_path / "beats"
+        output_dir.mkdir()
+        (output_dir / "_summary.json").write_text(
+            json.dumps({"status": "complete", "works_processed": 99}),
+            encoding="utf-8",
+        )
+
+        def fake_process(_corpus, work_name, *_args):
+            if work_name == "bad":
+                raise RuntimeError("provider failed")
+            return {"work": work_name, "beats": [], "desire_type": "Being"}
+
+        monkeypatch.setattr("holler_ml.beats.extractor._process_single_work", fake_process)
+
+        with pytest.raises(RuntimeError, match="bad"):
+            extract_all_beats(corpus_path, output_dir)
+
+        assert not (output_dir / "_summary.json").exists()
+        failures = json.loads((output_dir / "_failures.json").read_text(encoding="utf-8"))
+        assert failures == {
+            "schema_version": 1,
+            "status": "failed",
+            "failures": [{"work": "bad", "error": "provider failed"}],
+        }
+
+    def test_acknowledged_partial_run_records_failures(self, tmp_path, monkeypatch):
+        corpus_path = tmp_path / "corpus.json"
+        corpus_path.write_text(
+            json.dumps(
+                [
+                    {"id": "good_0000", "text": "one"},
+                    {"id": "bad_0000", "text": "two"},
+                ]
+            ),
+            encoding="utf-8",
+        )
+        output_dir = tmp_path / "beats"
+
+        def fake_process(_corpus, work_name, *_args):
+            if work_name == "bad":
+                raise RuntimeError("provider failed")
+            return {"work": work_name, "beats": [], "desire_type": "Being"}
+
+        monkeypatch.setattr("holler_ml.beats.extractor._process_single_work", fake_process)
+
+        result = extract_all_beats(corpus_path, output_dir, allow_partial=True)
+
+        assert [entry["work"] for entry in result] == ["good"]
+        summary = json.loads((output_dir / "_summary.json").read_text(encoding="utf-8"))
+        assert summary["status"] == "partial"
+        assert summary["works_requested"] == 2
+        assert summary["failures"] == [{"work": "bad", "error": "provider failed"}]
+
+
+class TestTemplateMaterialization:
+    def test_requires_complete_extraction_summary(self, tmp_path):
+        beats_dir = tmp_path / "beats"
+        beats_dir.mkdir()
+        (beats_dir / "work_beats.json").write_text(
+            json.dumps({"work": "work", "desire_type": "Being", "beats": []}),
+            encoding="utf-8",
+        )
+
+        with pytest.raises(ValueError, match="complete extraction summary"):
+            materialize_templates(beats_dir, tmp_path / "templates")
+
+    def test_materializes_rust_templates_and_manifest(self, tmp_path):
+        beats_dir = tmp_path / "beats"
+        beats_dir.mkdir()
+        extraction = {
+            "work": "work",
+            "desire_type": "Being",
+            "beats": [
+                {"beat_type": "Recognition", "normalized_position": 0.25},
+                {"beat_type": "Dissolution", "normalized_position": 0.9},
+            ],
+        }
+        (beats_dir / "work_beats.json").write_text(json.dumps(extraction), encoding="utf-8")
+        (beats_dir / "_summary.json").write_text(
+            json.dumps(
+                {
+                    "schema_version": 1,
+                    "status": "complete",
+                    "works_requested": 1,
+                    "works_processed": 1,
+                    "failures": [],
+                    "model": "claude-opus-test",
+                    "works": [{"work": "work", "beats": 2, "desire_type": "Being"}],
+                }
+            ),
+            encoding="utf-8",
+        )
+
+        manifest = materialize_templates(beats_dir, tmp_path / "templates")
+
+        runtime_path = tmp_path / "templates" / "beat_template_being.json"
+        runtime = json.loads(runtime_path.read_text(encoding="utf-8"))
+        assert set(runtime) == {"schema_version", "source_cluster", "desire_type", "beats"}
+        assert runtime["schema_version"] == 1
+        assert runtime["source_cluster"] == "desire_type:Being"
+        assert runtime["desire_type"] == "Being"
+        assert [beat["beat_type"] for beat in runtime["beats"]] == [
+            "Recognition",
+            "Dissolution",
+        ]
+        assert {beat["layer"] for beat in runtime["beats"]} == {"Surface"}
+        assert manifest["artifact"] == "hoot.beat_templates"
+        assert manifest["source_model"] == "claude-opus-test"
+        assert manifest["outputs"][0]["path"] == "beat_template_being.json"
+        assert (tmp_path / "templates" / "manifest.json").exists()
+
+
+class TestBeatsRunStage:
+    @staticmethod
+    def _write_corpus(path):
+        path.write_text(
+            json.dumps([{"id": "work_0000", "text": "A single turning point."}]),
+            encoding="utf-8",
+        )
+
+    @staticmethod
+    def _fake_extract(paragraphs, work_name, model):
+        assert model == "claude-test"
+        return {
+            "work": work_name,
+            "total_paragraphs": len(paragraphs),
+            "sampled": False,
+            "desire_type": "Being",
+            "desire": "To understand.",
+            "obstacle": "Uncertainty.",
+            "beats": [
+                {
+                    "beat_type": "Recognition",
+                    "paragraph_index": 0,
+                    "normalized_position": 0.5,
+                    "description": "Understanding shifts.",
+                    "layer": "epistemic",
+                }
+            ],
+        }
+
+    def test_run_cli_extracts_and_materializes_deterministically(
+        self, tmp_path, monkeypatch
+    ):
+        corpus_path = tmp_path / "corpus.json"
+        output_dir = tmp_path / "beats"
+        self._write_corpus(corpus_path)
+        monkeypatch.setattr(
+            "holler_ml.beats.extractor.extract_beats_for_work",
+            self._fake_extract,
+        )
+        monkeypatch.setattr(
+            sys,
+            "argv",
+            [
+                "holler_ml.beats",
+                "run",
+                str(corpus_path),
+                str(output_dir),
+                "--model",
+                "claude-test",
+                "--workers",
+                "1",
+            ],
+        )
+
+        beats_main()
+        first_manifest_bytes = (output_dir / "manifest.json").read_bytes()
+        manifest = json.loads(first_manifest_bytes)
+
+        assert manifest["artifact"] == "hoot.beat_templates"
+        assert manifest["source_model"] == "claude-test"
+        assert manifest["runtime_templates"] == ["beat_template_being.json"]
+        assert {entry["name"] for entry in manifest["inputs"]} == {
+            "_failures.json",
+            "_summary.json",
+            "corpus.json",
+            "work_beats.json",
+        }
+        declared = {entry["path"] for entry in manifest["outputs"]}
+        assert declared == {"beat_analysis.json", "beat_template_being.json"}
+        assert all((output_dir / path).is_file() for path in declared)
+        runtime = json.loads(
+            (output_dir / "beat_template_being.json").read_text(encoding="utf-8")
+        )
+        assert set(runtime) == {
+            "schema_version",
+            "source_cluster",
+            "desire_type",
+            "beats",
+        }
+
+        beats_main()
+        assert (output_dir / "manifest.json").read_bytes() == first_manifest_bytes
+
+    def test_run_removes_stale_success_manifest_before_extraction_failure(
+        self, tmp_path, monkeypatch
+    ):
+        corpus_path = tmp_path / "corpus.json"
+        output_dir = tmp_path / "beats"
+        output_dir.mkdir()
+        (output_dir / "manifest.json").write_text('{"status":"complete"}', encoding="utf-8")
+        self._write_corpus(corpus_path)
+
+        def fail_extract(*_args, **_kwargs):
+            raise RuntimeError("provider failed")
+
+        monkeypatch.setattr(
+            "holler_ml.beats.extractor.extract_beats_for_work",
+            fail_extract,
+        )
+
+        with pytest.raises(RuntimeError, match="work"):
+            run_beats_pipeline(
+                corpus_path,
+                output_dir,
+                model="claude-test",
+                max_workers=1,
+            )
+
+        assert not (output_dir / "manifest.json").exists()
+        assert not (output_dir / "beat_analysis.json").exists()
+
+    def test_run_rejects_cached_extraction_from_changed_corpus(
+        self, tmp_path, monkeypatch
+    ):
+        corpus_path = tmp_path / "corpus.json"
+        output_dir = tmp_path / "beats"
+        self._write_corpus(corpus_path)
+        monkeypatch.setattr(
+            "holler_ml.beats.extractor.extract_beats_for_work",
+            self._fake_extract,
+        )
+        run_beats_pipeline(
+            corpus_path,
+            output_dir,
+            model="claude-test",
+            max_workers=1,
+        )
+
+        corpus_path.write_text(
+            json.dumps([{"id": "work_0000", "text": "The source changed."}]),
+            encoding="utf-8",
+        )
+        with pytest.raises(RuntimeError, match="work"):
+            run_beats_pipeline(
+                corpus_path,
+                output_dir,
+                model="claude-test",
+                max_workers=1,
+            )
+
+        assert not (output_dir / "manifest.json").exists()
+
+    def test_work_identifier_cannot_escape_stage_output(self, tmp_path, monkeypatch):
+        corpus_path = tmp_path / "corpus.json"
+        corpus_path.write_text(
+            json.dumps([{"id": "../escape_0000", "text": "Contained."}]),
+            encoding="utf-8",
+        )
+        output_dir = tmp_path / "beats"
+        monkeypatch.setattr(
+            "holler_ml.beats.extractor.extract_beats_for_work",
+            self._fake_extract,
+        )
+
+        run_beats_pipeline(
+            corpus_path,
+            output_dir,
+            model="claude-test",
+            max_workers=1,
+        )
+
+        assert (output_dir / ".._escape_beats.json").is_file()
+        assert not (tmp_path / "escape_beats.json").exists()

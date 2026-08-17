@@ -11,6 +11,7 @@ Workflow:
 
 Caller is responsible for starting/stopping endpoints around this script.
 """
+
 import json
 import os
 import re
@@ -53,12 +54,7 @@ def parse_ron_text(content):
     texts = re.findall(r'text:\s*"((?:[^"\\]|\\.)*)"', content)
     if not texts:
         return None
-    return (
-        texts[-1]
-        .replace("\\'", "'")
-        .replace('\\"', '"')
-        .replace("\\n", "\n")
-    )
+    return texts[-1].replace("\\'", "'").replace('\\"', '"').replace("\\n", "\n")
 
 
 def parse_ron_field(content, field_name):
@@ -129,7 +125,7 @@ def gen_candidate(endpoint_name, register, original_text, temp, attempt=0):
     except Exception as e:
         msg = str(e)
         if attempt < 2 and any(x in msg.lower() for x in ("rate limit", "timeout", "503", "502")):
-            time.sleep(2 ** attempt)
+            time.sleep(2**attempt)
             return gen_candidate(endpoint_name, register, original_text, temp, attempt + 1)
         return {"temp": temp, "text": None, "error": msg}
 
@@ -156,13 +152,15 @@ def main():
             continue
         for t in CANDIDATE_TEMPS:
             tasks.append((p, t))
-    print(f"Total candidate tasks: {len(tasks)} ({len(paragraphs)} paragraphs x {len(CANDIDATE_TEMPS)} temps)")
+    print(
+        f"Total candidate tasks: {len(tasks)} ({len(paragraphs)} paragraphs x {len(CANDIDATE_TEMPS)} temps)"
+    )
 
     # Generate in parallel; cap concurrency to be polite to endpoints
     results = {}  # paragraph_id -> list of candidates
     with ThreadPoolExecutor(max_workers=10) as pool:
         futures = {}
-        for (p, t) in tasks:
+        for p, t in tasks:
             ep_name = endpoints[p["register"]]["name"]
             fut = pool.submit(gen_candidate, ep_name, p["register"], p["text"], t)
             futures[fut] = (p, t)
@@ -174,7 +172,9 @@ def main():
             results.setdefault(p["paragraph_id"], []).append(cand)
             done += 1
             ok = "OK" if cand["error"] is None else f"ERR:{cand['error'][:50]}"
-            print(f"[{done}/{len(tasks)}] {p['paragraph_id'][:8]} ({p['register']}, t={t:.1f}): {ok}")
+            print(
+                f"[{done}/{len(tasks)}] {p['paragraph_id'][:8]} ({p['register']}, t={t:.1f}): {ok}"
+            )
 
     # Save per-paragraph JSON
     for p in paragraphs:

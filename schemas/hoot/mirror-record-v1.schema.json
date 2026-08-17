@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://holler.local/schemas/hoot/mirror-record-v1.schema.json",
+  "title": "HOOT canonical mirror record v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "pair_id",
+    "source",
+    "register",
+    "split",
+    "variant",
+    "content_mirror",
+    "input_text",
+    "input_sha256",
+    "target_text",
+    "target_sha256",
+    "generation",
+    "quality",
+    "disposition",
+    "reviews"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "pair_id": { "type": "string", "pattern": "^pair_[0-9a-f]{32}$" },
+    "source": { "$ref": "#/$defs/source" },
+    "register": { "$ref": "#/$defs/register" },
+    "split": { "enum": ["train", "validation", "test"] },
+    "variant": { "type": "integer", "minimum": 0, "maximum": 65535 },
+    "content_mirror": { "$ref": "#/$defs/contentMirror" },
+    "input_text": { "type": "string", "minLength": 1 },
+    "input_sha256": { "$ref": "#/$defs/sha256" },
+    "target_text": { "type": "string", "minLength": 1 },
+    "target_sha256": { "$ref": "#/$defs/sha256" },
+    "generation": { "$ref": "#/$defs/generation" },
+    "quality": { "$ref": "#/$defs/quality" },
+    "disposition": {
+      "enum": ["pending_quality", "needs_review", "accepted", "rejected"]
+    },
+    "reviews": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/review" }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "source": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "corpus_id",
+        "paragraph_id",
+        "author",
+        "work",
+        "work_id",
+        "index",
+        "target_sha256",
+        "preceding_id",
+        "following_id",
+        "rights"
+      ],
+      "properties": {
+        "corpus_id": { "type": "string", "minLength": 1 },
+        "paragraph_id": { "type": "string", "minLength": 1 },
+        "author": { "type": "string", "minLength": 1 },
+        "work": { "type": "string", "minLength": 1 },
+        "work_id": { "type": "string", "minLength": 1 },
+        "index": { "type": "integer", "minimum": 0 },
+        "target_sha256": { "$ref": "#/$defs/sha256" },
+        "preceding_id": { "type": ["string", "null"] },
+        "following_id": { "type": ["string", "null"] },
+        "rights": {
+          "type": "object",
+          "required": ["basis"],
+          "properties": {
+            "basis": {
+              "enum": [
+                "public_domain",
+                "licensed",
+                "user_owned",
+                "statutory_exception",
+                "unknown"
+              ]
+            },
+            "license_id": { "type": ["string", "null"] },
+            "license_url": { "type": ["string", "null"] },
+            "redistribution_allowed": { "type": ["boolean", "null"] },
+            "commercial_use_allowed": { "type": ["boolean", "null"] },
+            "jurisdiction": { "type": ["string", "null"] },
+            "evidence_reference": { "type": ["string", "null"] }
+          }
+        }
+      }
+    },
+    "register": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["id", "name", "description"],
+      "properties": {
+        "id": { "type": "string", "minLength": 1 },
+        "name": { "type": "string", "minLength": 1 },
+        "description": { "type": "string" }
+      }
+    },
+    "contentMirror": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "point_of_view",
+        "tense",
+        "facts",
+        "actions",
+        "entities",
+        "dialogue",
+        "numerals",
+        "sensory_details",
+        "approximate_word_count"
+      ],
+      "properties": {
+        "point_of_view": { "type": "string" },
+        "tense": { "type": "string" },
+        "facts": { "$ref": "#/$defs/stringArray" },
+        "actions": { "$ref": "#/$defs/stringArray" },
+        "entities": { "$ref": "#/$defs/stringArray" },
+        "dialogue": { "$ref": "#/$defs/stringArray" },
+        "numerals": { "$ref": "#/$defs/stringArray" },
+        "sensory_details": { "$ref": "#/$defs/stringArray" },
+        "approximate_word_count": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "stringArray": {
+      "type": "array",
+      "items": { "type": "string" }
+    },
+    "generation": {
+      "type": "object",
+      "required": [
+        "backend",
+        "model",
+        "prompt_id",
+        "prompt_sha256",
+        "generator_contract_sha256",
+        "run_config_sha256",
+        "attempt",
+        "generated_at",
+        "response_sha256",
+        "usage"
+      ],
+      "properties": {
+        "backend": { "type": "string", "minLength": 1 },
+        "backend_version": { "type": ["string", "null"] },
+        "model": { "type": "string", "minLength": 1 },
+        "model_revision": { "type": ["string", "null"] },
+        "prompt_id": { "type": "string", "minLength": 1 },
+        "prompt_sha256": { "$ref": "#/$defs/sha256" },
+        "generator_contract_sha256": { "$ref": "#/$defs/sha256" },
+        "run_config_sha256": { "$ref": "#/$defs/sha256" },
+        "temperature": { "type": ["number", "null"] },
+        "seed": { "type": ["integer", "null"] },
+        "attempt": { "type": "integer", "minimum": 1 },
+        "request_id": { "type": ["string", "null"] },
+        "generated_at": { "type": "string", "format": "date-time" },
+        "response_sha256": { "$ref": "#/$defs/sha256" },
+        "usage": { "type": "object" }
+      }
+    },
+    "quality": {
+      "type": "object",
+      "required": ["passed", "reasons"],
+      "properties": {
+        "semantic_similarity": { "type": ["number", "null"] },
+        "lexical_overlap": { "type": ["number", "null"] },
+        "length_ratio": { "type": ["number", "null"] },
+        "stylometric_delta": { "type": ["number", "null"] },
+        "dialogue_preserved": { "type": ["boolean", "null"] },
+        "numerals_preserved": { "type": ["boolean", "null"] },
+        "entities_preserved": { "type": ["boolean", "null"] },
+        "passed": { "type": "boolean" },
+        "reasons": { "$ref": "#/$defs/stringArray" },
+        "calibration_sha256": { "type": ["string", "null"], "pattern": "^[0-9a-f]{64}$" }
+      }
+    },
+    "review": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "reviewer",
+        "reviewed_at",
+        "rubric_version",
+        "accepted",
+        "issue_codes",
+        "notes"
+      ],
+      "properties": {
+        "reviewer": { "type": "string", "minLength": 1 },
+        "reviewed_at": { "type": "string", "format": "date-time" },
+        "rubric_version": { "type": "string", "minLength": 1 },
+        "accepted": { "type": "boolean" },
+        "issue_codes": { "$ref": "#/$defs/stringArray" },
+        "notes": { "type": ["string", "null"] }
+      }
+    }
+  }
+}

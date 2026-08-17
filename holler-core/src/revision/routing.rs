@@ -27,15 +27,20 @@ pub fn build_revision_request(
     metadata: &StoryMetadata,
     scaffold: Option<&PlotScaffold>,
 ) -> CompletionRequest {
-    let system_prompt =
-        prompts::lora_revision_system_with_scaffold(register, scene, metadata, scaffold);
+    let runtime_constraints = prompts::scaffold_revision_constraint(scene, metadata, scaffold);
+    let envelope = holler_common::revision_contract::revision_envelope_with_description(
+        register,
+        config.description.as_deref(),
+        text,
+        Some(&runtime_constraints),
+    );
 
     CompletionRequest {
         model: config.model.clone(),
-        system_prompt: Some(system_prompt),
+        system_prompt: Some(envelope.system),
         messages: vec![Message {
             role: Role::User,
-            content: text.to_string(),
+            content: envelope.user,
         }],
         temperature: config.temperature,
         top_k: None,

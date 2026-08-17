@@ -1,4 +1,5 @@
 """AI text detection via Pangram and GPTZero APIs."""
+
 from __future__ import annotations
 
 import sys
@@ -13,9 +14,9 @@ class DetectionResult:
 
     def __init__(self, detector: str, score: float, label: str, raw: dict):
         self.detector = detector  # "pangram" or "gptzero"
-        self.score = score        # 0.0 (human) to 1.0 (AI)
-        self.label = label        # "human", "ai", "mixed"
-        self.raw = raw            # full API response for debugging
+        self.score = score  # 0.0 (human) to 1.0 (AI)
+        self.label = label  # "human", "ai", "mixed"
+        self.raw = raw  # full API response for debugging
 
 
 class PangramDetector:
@@ -87,9 +88,7 @@ class GPTZeroDetector:
         doc = docs[0]
         score = doc.get("completely_generated_prob", 0.0)
         label_raw = doc.get("class_label", "unknown")
-        label = {"AI": "ai", "Human": "human", "Mixed": "mixed"}.get(
-            label_raw, label_raw.lower()
-        )
+        label = {"AI": "ai", "Human": "human", "Mixed": "mixed"}.get(label_raw, label_raw.lower())
         return DetectionResult("gptzero", score, label, data)
 
 
@@ -109,7 +108,7 @@ class MultiDetector:
                     break
                 except requests.exceptions.HTTPError as e:
                     if e.response is not None and e.response.status_code == 429:
-                        delay = 2 ** attempt
+                        delay = 2**attempt
                         print(
                             f"WARNING: {type(detector).__name__} rate limited, "
                             f"retrying in {delay}s (attempt {attempt + 1}/{max_retries + 1})",
@@ -138,6 +137,8 @@ class MultiDetector:
         for i, para in enumerate(paragraphs):
             print(f"Detecting {i + 1}/{len(paragraphs)}...", file=sys.stderr)
             detections = self.detect(para["text"])
+            if not detections:
+                raise RuntimeError(f"all configured detectors failed for paragraph {para['id']!r}")
             results.append(
                 {
                     "id": para["id"],
@@ -172,9 +173,7 @@ class MultiDetector:
             summary[name] = {
                 "mean_score": sum(scores) / len(scores) if scores else 0.0,
                 "max_score": max(scores) if scores else 0.0,
-                "ai_detection_rate": (
-                    data["ai_count"] / data["total"] if data["total"] else 0.0
-                ),
+                "ai_detection_rate": (data["ai_count"] / data["total"] if data["total"] else 0.0),
                 "total_checked": data["total"],
             }
         return summary

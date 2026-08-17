@@ -71,9 +71,7 @@ pub async fn run_plot_coherence(
         .scenes
         .iter()
         .enumerate()
-        .filter(|(_, s)| {
-            SPINE_ROLES.contains(&s.scene_role) && !s.stakes_delta.is_empty()
-        })
+        .filter(|(_, s)| SPINE_ROLES.contains(&s.scene_role) && !s.stakes_delta.is_empty())
         .collect();
     let has_stakes = spine_scenes_with_stakes.len() >= 2;
 
@@ -119,7 +117,7 @@ pub async fn run_plot_coherence(
 
     // Dispatch the climax-check criterion on the frame's climax mode.
     let climax_check_criterion = match climax_mode {
-        ClimaxMode::PhysicalAction =>
+        ClimaxMode::PhysicalAction => {
             "Does a specific passage in the prose contain the CLIMAX as a \
              physical action (kinetic desire) or terminal recognition (static \
              desire) that permanently closes one side of the forced-choice \
@@ -132,8 +130,9 @@ pub async fn run_plot_coherence(
              protagonist about to act but no action verb fires; (iv) the act \
              is reported in past tense as having happened off-page. The \
              reader must WATCH the act happen on the page in active-voice \
-             physical verbs.",
-        ClimaxMode::MechanismConvergence =>
+             physical verbs."
+        }
+        ClimaxMode::MechanismConvergence => {
             "Does a specific passage in the prose contain the CLIMAX as the \
              moment the mechanism RESOLVES INTO CLARITY for the protagonist? \
              PASS if: (a) the protagonist's model of the mechanism explicitly \
@@ -145,8 +144,9 @@ pub async fn run_plot_coherence(
              it. FAIL if: (i) the mechanism is alluded to but never resolved; \
              (ii) the resolution happens off-page; (iii) the climax is a \
              physical act with no recognition; (iv) the story ends with the \
-             mechanism half-explained.",
-        ClimaxMode::RecognitionOfUnknown =>
+             mechanism half-explained."
+        }
+        ClimaxMode::RecognitionOfUnknown => {
             "Does a specific passage in the prose contain the CLIMAX as the \
              moment the protagonist RECOGNIZES the unknowable thing for what \
              it actually is — its scale, its wrongness, its indifference? \
@@ -160,8 +160,9 @@ pub async fn run_plot_coherence(
              FAIL if: (i) the unknown is reduced to a solvable puzzle and \
              explained; (ii) the protagonist defeats it physically; (iii) \
              the prose dodges the recognition with euphemism; (iv) the \
-             story ends without naming what was seen, even obliquely.",
-        ClimaxMode::QuieterConfrontation =>
+             story ends without naming what was seen, even obliquely."
+        }
+        ClimaxMode::QuieterConfrontation => {
             "Does a specific passage in the prose contain the CLIMAX as a \
              ROOM-AND-TWO-PEOPLE confrontation — the moment the protagonist \
              sets the fact down on the table between them and the suspect / \
@@ -176,8 +177,9 @@ pub async fn run_plot_coherence(
              scene ends without the naming; (iii) the climax becomes a \
              physical fight or chase (that's a different frame); (iv) the \
              protagonist's fact is delivered by narrator commentary rather \
-             than by her speaking it.",
-        ClimaxMode::MoralPivot =>
+             than by her speaking it."
+        }
+        ClimaxMode::MoralPivot => {
             "Does a specific passage in the prose contain the CLIMAX as a \
              MORAL PIVOT — the moment the cost of the protagonist's \
              situation becomes explicit AND she responds to it (accepts, \
@@ -192,8 +194,9 @@ pub async fn run_plot_coherence(
              cost is named only as feeling without the deliberate act; \
              (ii) the protagonist deliberates without responding; (iii) \
              the prose dodges the moral weight with redemption-arc \
-             gestures; (iv) the story ends before the act lands.",
-        ClimaxMode::GambitLands =>
+             gestures; (iv) the story ends before the act lands."
+        }
+        ClimaxMode::GambitLands => {
             "Does a specific passage in the prose contain the CLIMAX as a \
              GAMBIT LANDING — the plan executes, a twist flips the plan, \
              AND the protagonist's adaptive move makes it work (or makes \
@@ -209,8 +212,9 @@ pub async fn run_plot_coherence(
              checklist); (ii) the twist arrives but no adaptive move is \
              shown; (iii) the heist team's success is narrated rather \
              than dramatized; (iv) the climax is a chase escape rather \
-             than the gambit itself.",
-        ClimaxMode::PartialCommunication =>
+             than the gambit itself."
+        }
+        ClimaxMode::PartialCommunication => {
             "Does a specific passage in the prose contain the CLIMAX as \
              PARTIAL COMMUNICATION — a specific signal crossing between \
              the protagonist and the other intelligence, where neither \
@@ -226,8 +230,9 @@ pub async fn run_plot_coherence(
              (that's mysticism, not first contact); (ii) the alien is \
              reduced to a human substitute; (iii) the signal is vague \
              ('they understood'); (iv) the climax is a fight or a flight \
-             rather than a contact event.",
-        ClimaxMode::HandlerReveal =>
+             rather than a contact event."
+        }
+        ClimaxMode::HandlerReveal => {
             "Does a specific passage in the prose contain the CLIMAX as \
              a HANDLER REVEAL — the protagonist learns who has been \
              running whom, OR the counter-intel reversal lands as \
@@ -243,7 +248,8 @@ pub async fn run_plot_coherence(
              memory. FAIL if: (i) the reveal is generic; (ii) the \
              protagonist's response is action-shaped (fight / chase); \
              (iii) the reveal is delivered by narrator commentary \
-             rather than by an event in the room.",
+             rather than by an event in the room."
+        }
     };
 
     let system = format!(
@@ -400,10 +406,7 @@ fn parse_coherence_response(text: &str) -> Result<ReaderFeedback, HollerError> {
                     id: IssueId::new(),
                     paragraphs: Vec::new(),
                     severity: Severity::Major,
-                    description: format!(
-                        "[plot_coherence] {} check failed: {}",
-                        label, reason
-                    ),
+                    description: format!("[plot_coherence] {} check failed: {}", label, reason),
                 });
             }
         } else {
@@ -485,14 +488,8 @@ fn parse_coherence_response(text: &str) -> Result<ReaderFeedback, HollerError> {
         .and_then(|v| v.as_array())
     {
         for entry in arr {
-            let from_idx = entry
-                .get("from_idx")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as usize;
-            let to_idx = entry
-                .get("to_idx")
-                .and_then(|v| v.as_u64())
-                .unwrap_or(0) as usize;
+            let from_idx = entry.get("from_idx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
+            let to_idx = entry.get("to_idx").and_then(|v| v.as_u64()).unwrap_or(0) as usize;
             let reason = entry
                 .get("reason")
                 .and_then(|v| v.as_str())
@@ -571,8 +568,7 @@ pub fn build_stakes_context(story_map: &crate::types::StoryMap) -> String {
         return String::new();
     }
 
-    let mut out =
-        String::from("\nSTAKES CONTEXT (scene_index = position in story_map.scenes):\n");
+    let mut out = String::from("\nSTAKES CONTEXT (scene_index = position in story_map.scenes):\n");
     for (idx, scene) in spine_scenes {
         out.push_str(&format!(
             "  * scene_index={} role={:?} stakes_delta={}\n",
@@ -648,8 +644,16 @@ mod tests {
         let fb = parse_coherence_response(text).unwrap();
         assert_eq!(fb.structural_issues.len(), 1);
         let desc = &fb.structural_issues[0].description;
-        assert!(desc.contains("FoilUnfulfilled"), "expected FoilUnfulfilled in: {}", desc);
-        assert!(desc.contains("Marcus"), "expected character name in: {}", desc);
+        assert!(
+            desc.contains("FoilUnfulfilled"),
+            "expected FoilUnfulfilled in: {}",
+            desc
+        );
+        assert!(
+            desc.contains("Marcus"),
+            "expected character name in: {}",
+            desc
+        );
     }
 
     #[test]
@@ -689,9 +693,21 @@ mod tests {
         let fb = parse_coherence_response(text).unwrap();
         assert_eq!(fb.structural_issues.len(), 1);
         let desc = &fb.structural_issues[0].description;
-        assert!(desc.contains("StakesDeltaUnfulfilled"), "expected StakesDeltaUnfulfilled in: {}", desc);
-        assert!(desc.contains("scene_index=3"), "expected scene_index=3 in: {}", desc);
-        assert!(desc.contains("loses the apartment"), "expected declared in: {}", desc);
+        assert!(
+            desc.contains("StakesDeltaUnfulfilled"),
+            "expected StakesDeltaUnfulfilled in: {}",
+            desc
+        );
+        assert!(
+            desc.contains("scene_index=3"),
+            "expected scene_index=3 in: {}",
+            desc
+        );
+        assert!(
+            desc.contains("loses the apartment"),
+            "expected declared in: {}",
+            desc
+        );
     }
 
     #[test]
@@ -708,8 +724,16 @@ mod tests {
         let fb = parse_coherence_response(text).unwrap();
         assert_eq!(fb.structural_issues.len(), 1);
         let desc = &fb.structural_issues[0].description;
-        assert!(desc.contains("StakesEscalationStalled"), "expected StakesEscalationStalled in: {}", desc);
-        assert!(desc.contains("from_idx=1"), "expected from_idx=1 in: {}", desc);
+        assert!(
+            desc.contains("StakesEscalationStalled"),
+            "expected StakesEscalationStalled in: {}",
+            desc
+        );
+        assert!(
+            desc.contains("from_idx=1"),
+            "expected from_idx=1 in: {}",
+            desc
+        );
         assert!(desc.contains("to_idx=2"), "expected to_idx=2 in: {}", desc);
     }
 
@@ -789,33 +813,59 @@ mod tests {
         sm.characters.push(make_foil_character());
         let ctx = build_foil_context(&sm);
         assert!(ctx.contains("Renata"), "foil name missing");
-        assert!(ctx.contains("pressure: forced to betray a secret"), "pressure value missing");
-        assert!(ctx.contains("divergence: she tells the truth"), "divergence value missing");
+        assert!(
+            ctx.contains("pressure: forced to betray a secret"),
+            "pressure value missing"
+        );
+        assert!(
+            ctx.contains("divergence: she tells the truth"),
+            "divergence value missing"
+        );
     }
 
     #[test]
     fn prompt_foil_context_absent_when_no_foil() {
         let sm = StoryMap::default();
         let ctx = build_foil_context(&sm);
-        assert!(ctx.is_empty(), "expected empty string for story without Foil, got: {:?}", ctx);
+        assert!(
+            ctx.is_empty(),
+            "expected empty string for story without Foil, got: {:?}",
+            ctx
+        );
     }
 
     #[test]
     fn prompt_stakes_context_included_when_two_or_more_spine_scenes_have_delta() {
         let mut sm = StoryMap::default();
-        sm.scenes.push(make_stakes_scene(SceneRole::Complication, "job lost", 0));
-        sm.scenes.push(make_stakes_scene(SceneRole::Crisis, "family estranged", 1));
+        sm.scenes
+            .push(make_stakes_scene(SceneRole::Complication, "job lost", 0));
+        sm.scenes
+            .push(make_stakes_scene(SceneRole::Crisis, "family estranged", 1));
         let ctx = build_stakes_context(&sm);
-        assert!(!ctx.is_empty(), "expected stakes context but got empty string");
-        assert!(ctx.contains("stakes_delta=job lost"), "complication delta missing");
-        assert!(ctx.contains("stakes_delta=family estranged"), "crisis delta missing");
+        assert!(
+            !ctx.is_empty(),
+            "expected stakes context but got empty string"
+        );
+        assert!(
+            ctx.contains("stakes_delta=job lost"),
+            "complication delta missing"
+        );
+        assert!(
+            ctx.contains("stakes_delta=family estranged"),
+            "crisis delta missing"
+        );
     }
 
     #[test]
     fn prompt_stakes_context_absent_with_only_one_spine_scene() {
         let mut sm = StoryMap::default();
-        sm.scenes.push(make_stakes_scene(SceneRole::Climax, "everything lost", 0));
+        sm.scenes
+            .push(make_stakes_scene(SceneRole::Climax, "everything lost", 0));
         let ctx = build_stakes_context(&sm);
-        assert!(ctx.is_empty(), "expected empty string with only one spine scene, got: {:?}", ctx);
+        assert!(
+            ctx.is_empty(),
+            "expected empty string with only one spine scene, got: {:?}",
+            ctx
+        );
     }
 }
