@@ -54,7 +54,7 @@ def _parser() -> argparse.ArgumentParser:
     validate.add_argument("--near-contamination-threshold", type=float, default=0.85)
     validate.add_argument("--calibration", type=Path)
     semantic = validate.add_mutually_exclusive_group()
-    semantic.add_argument("--semantic-min", type=float, default=0.55)
+    semantic.add_argument("--semantic-min", type=float, default=0.70)
     semantic.add_argument(
         "--no-semantic",
         action="store_true",
@@ -63,6 +63,17 @@ def _parser() -> argparse.ArgumentParser:
     validate.add_argument("--model-path", type=Path)
     validate.add_argument("--model-lock", type=Path)
     validate.add_argument("--device")
+    validate.add_argument(
+        "--register-profiles",
+        type=Path,
+        help="train-derived register_profiles.json used for the mandatory HOOT style-delta gate",
+    )
+    validate.add_argument(
+        "--minimum-stylometric-delta",
+        type=float,
+        default=0.0,
+        help="required positive reduction in normalized distance to the register profile",
+    )
 
     review_sample = subparsers.add_parser(
         "review-sample", help="export a deterministic pair-ID-keyed review CSV"
@@ -118,9 +129,17 @@ def main(argv: list[str] | None = None) -> int:
                 "near_contamination_threshold": args.near_contamination_threshold,
                 "disable_semantic": args.no_semantic,
                 "require_human_review": args.require_human_review,
+                "register_profiles_path": args.register_profiles,
+                "minimum_stylometric_delta": (
+                    args.minimum_stylometric_delta
+                    if args.register_profiles is not None
+                    else None
+                ),
             }
             if args.calibration is not None:
                 config_options["calibration_path"] = args.calibration
+            if args.model_lock is not None:
+                config_options["model_lock_path"] = args.model_lock
             config = QualityConfig(
                 **config_options,
             )

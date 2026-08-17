@@ -1,4 +1,4 @@
-"""Restructure training_data_v2 -> training_data_v3 for LoRA training.
+"""Retired V2-to-V3 restructuring tool kept for reproducibility.
 
 Changes vs v2:
 - Adds inference-matching system prompt as message[0]
@@ -8,9 +8,10 @@ Changes vs v2:
   record with lower user-vs-assistant cosine = more learning signal)
 - Drops records where focal-vs-assistant cosine > 0.9 (no signal)
 
-Reads from ../training_data_v2/, writes to ../training_data_v3/. Idempotent.
+Importing or invoking this module without ``--legacy-execute`` is read-only.
 """
 
+import argparse
 import json
 import re
 from collections import Counter
@@ -21,6 +22,28 @@ SRC = ROOT / "training_data_v2"
 DST = ROOT / "training_data_v3"
 
 COSINE_FILTER = 0.90
+
+MIGRATION = """\
+restructure_v2_to_v3.py is a retired compatibility entry point.
+
+Its hand-curated line-number edits and lexical-only filters cannot be translated
+into canonical HOOT records without losing provenance. Generate and validate a
+manifest-bound mirror run instead:
+
+  python -m holler_ml.hoot plan --config hoot.example.toml --from mirror-prepare
+  python -m holler_ml.hoot run --config hoot.example.toml --through mirror-assemble
+
+For a prepared run, the equivalent quality/assembly boundaries are:
+
+  python -m holler_ml.training validate --run <run-dir> --register-profiles <run-dir>/artifacts/clustering/register_profiles.json --strict
+  python -m holler_ml.training assemble --run <run-dir> --strict
+
+To reproduce the historical local conversion, run:
+
+  python scripts/restructure_v2_to_v3.py --legacy-execute
+
+Legacy output is not canonical HOOT training data.
+"""
 
 # Inference-time system prompt (verbatim from test_loras_on_drafted.py).
 SYS_TEMPLATE = (
@@ -189,7 +212,21 @@ def restructure(src_file: Path, dst_file: Path) -> dict:
     }
 
 
-def main() -> None:
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Compatibility entry point for retired V2-to-V3 restructuring"
+    )
+    parser.add_argument(
+        "--legacy-execute",
+        action="store_true",
+        help="run the historical local rewrite (writes training_data_v3)",
+    )
+    args = parser.parse_args(argv)
+    if not args.legacy_execute:
+        print(MIGRATION)
+        return 0
+
+    print("WARNING: producing legacy V3 data without canonical HOOT provenance.")
     print(f"Reading from:  {SRC}")
     print(f"Writing to:    {DST}")
     print(f"Cosine filter: > {COSINE_FILTER}")
@@ -216,7 +253,8 @@ def main() -> None:
         f"{'TOTAL':<14}{totals['in']:>6}{totals['truncated']:>11}"
         f"{totals['dedupe_dropped']:>10}{totals['cosine_dropped']:>10}{totals['out']:>6}"
     )
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

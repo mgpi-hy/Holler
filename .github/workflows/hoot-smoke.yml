@@ -1,0 +1,36 @@
+name: HOOT model smoke
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - ".gitattributes"
+      - "models/embedding/**"
+      - "holler_ml/embedding/**"
+      - ".github/workflows/hoot-smoke.yml"
+
+permissions:
+  contents: read
+
+env:
+  HF_HUB_OFFLINE: "1"
+  TRANSFORMERS_OFFLINE: "1"
+  HOLLER_RUN_MODEL_SMOKE: "1"
+
+jobs:
+  pinned-embedding:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          lfs: true
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.11"
+          cache: pip
+      - name: Install package and test tools
+        run: python -m pip install --disable-pip-version-check -e '.[dev]'
+      - name: Verify exact repository snapshot
+        run: python -m holler_ml.embedding.model_store verify
+      - name: Run real offline weight smoke
+        run: python -m pytest -q holler_ml/embedding/test_embedder.py -k real_local_model_smoke

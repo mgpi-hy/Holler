@@ -1,5 +1,10 @@
 # Systematic code review — 2026-08-07
 
+> Historical review snapshot. For the completed HOOT-specific remediation and
+> current verification evidence, see
+> [HOOT Code Review — 2026-08-17](code-review-2026-08-17-hoot.md). Findings below
+> that are outside HOOT remain independent follow-up work.
+
 Baseline: `021846485b2a72e8a5bf09ab568d2b0c1b9e3272`
 
 Review scope: all Rust crates, root CLI, Python package and scripts, React/Node UI, persistence and cross-language artifact contracts, build/test/lint gates, and tracked documentation.

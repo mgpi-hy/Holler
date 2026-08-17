@@ -14,9 +14,12 @@ from typing import Any, Protocol
 from holler_ml.training.schema import (
     PairDocument,
     SchemaError,
+    atomic_write_json,
+    canonical_json_bytes,
     discover_split_manifest,
     load_pair_documents,
     load_split_assignments,
+    sha256_file,
     update_mutable_fields,
     validate_split_integrity,
     validate_split_manifest_provenance,
@@ -64,6 +67,35 @@ _CALIBRATION_PATH = (
     / "hoot"
     / "mirror-quality-cases.jsonl"
 )
+_MODEL_LOCK_PATH = Path(__file__).resolve().parents[2] / "models" / "embedding" / "manifest.toml"
+_CALIBRATION_OPERATING_KEYS = {
+    "schema_version",
+    "kind",
+    "calibration_id",
+    "human_label",
+    "model",
+    "selection",
+    "thresholds",
+}
+_CALIBRATION_CASE_KEYS = {
+    "schema_version",
+    "kind",
+    "calibration_id",
+    "case_id",
+    "human_label",
+    "input",
+    "target",
+    "metrics",
+    "expected_gate",
+}
+_CALIBRATION_THRESHOLDS = {
+    "min_words",
+    "min_length_ratio",
+    "max_length_ratio",
+    "max_lexical_overlap",
+    "semantic_min_similarity",
+    "near_contamination_threshold",
+}
 _COMMON_CAPITALIZED = {
     "a",
     "an",
@@ -104,17 +136,24 @@ class SemanticScorer(Protocol):
     def score(self, input_text: str, target_text: str) -> float: ...
 
 
+class StyleScorer(Protocol):
+    def delta(self, input_text: str, target_text: str, register_name: str) -> float: ...
+
+
 @dataclass(frozen=True)
 class QualityConfig:
     min_words: int = 5
     min_length_ratio: float = 0.50
     max_length_ratio: float = 1.80
     max_lexical_overlap: float = 0.92
-    semantic_min_similarity: float | None = 0.55
+    semantic_min_similarity: float | None = 0.70
     near_contamination_threshold: float = 0.85
     disable_semantic: bool = False
     calibration_path: Path = _CALIBRATION_PATH
+    model_lock_path: Path = _MODEL_LOCK_PATH
     require_human_review: bool = False
+    register_profiles_path: Path | None = None
+    minimum_stylometric_delta: float | None = None
 
     def validate(self) -> None:
         if self.min_words < 1:
@@ -131,8 +170,22 @@ class QualityConfig:
             raise QualityError("semantic gate may be disabled only explicitly")
         if self.semantic_min_similarity is not None and self.disable_semantic:
             raise QualityError("disable_semantic conflicts with semantic_min_similarity")
-        if not 0 <= self.near_contamination_threshold <= 1:
-            raise QualityError("near_contamination_threshold must be in [0, 1]")
+        if not 0 < self.near_contamination_threshold <= 1:
+            raise QualityError("near_contamination_threshold must be in (0, 1]")
+        if self.minimum_stylometric_delta is not None and not math.isfinite(
+            self.minimum_stylometric_delta
+        ):
+            raise QualityError("minimum_stylometric_delta must be finite")
+        if (self.register_profiles_path is None) != (
+            self.minimum_stylometric_delta is None
+        ):
+            raise QualityError(
+                "register_profiles_path and minimum_stylometric_delta must be configured together"
+            )
+        if self.register_profiles_path is not None and not self.register_profiles_path.is_file():
+            raise QualityError(
+                f"register profile artifact is missing: {self.register_profiles_path}"
+            )
 
     @property
     def calibration(self) -> dict[str, Any]:
@@ -143,14 +196,49 @@ class QualityConfig:
             raise QualityError(
                 f"cannot read quality calibration {self.calibration_path}: {exc}"
             ) from exc
+        if not rows or not all(isinstance(row, dict) for row in rows):
+            raise QualityError("quality calibration rows must be JSON objects")
         operating = [row for row in rows if row.get("kind") == "operating_point"]
-        labels = {row.get("human_label") for row in rows if row.get("kind") == "labeled_case"}
+        cases = [row for row in rows if row.get("kind") == "labeled_case"]
+        if len(operating) != 1:
+            raise QualityError("quality calibration requires exactly one operating point")
+        point = operating[0]
+        if set(point) != _CALIBRATION_OPERATING_KEYS:
+            raise QualityError("quality calibration operating-point fields do not match schema")
+        if point.get("schema_version") != 1 or point.get("human_label") != "operating_point":
+            raise QualityError("quality calibration operating-point metadata is invalid")
+        calibration_id = point.get("calibration_id")
+        if not isinstance(calibration_id, str) or not calibration_id:
+            raise QualityError("quality calibration_id must be a nonempty string")
+        model = point.get("model")
+        if not isinstance(model, dict) or set(model) != {"id", "revision", "lock_sha256"}:
+            raise QualityError("quality calibration model provenance is invalid")
+        if not all(isinstance(model.get(key), str) and model[key] for key in ("id", "revision")):
+            raise QualityError("quality calibration model identity is incomplete")
+        if re.fullmatch(r"[0-9a-f]{64}", model.get("lock_sha256", "")) is None:
+            raise QualityError("quality calibration model lock digest is invalid")
+        try:
+            actual_model_lock = hashlib.sha256(self.model_lock_path.read_bytes()).hexdigest()
+        except OSError as exc:
+            raise QualityError(
+                f"cannot hash embedding model lock {self.model_lock_path}: {exc}"
+            ) from exc
+        if model["lock_sha256"] != actual_model_lock:
+            raise QualityError("quality calibration does not match the configured model lock")
+        selection = point.get("selection")
+        if not isinstance(selection, dict) or set(selection) != {"case_count", "objective"}:
+            raise QualityError("quality calibration selection record is invalid")
+        if selection.get("case_count") != len(cases) or not isinstance(
+            selection.get("objective"), str
+        ):
+            raise QualityError("quality calibration case count/objective is invalid")
+        labels = {row.get("human_label") for row in cases}
         if len(operating) != 1 or not {"accept", "reject"}.issubset(labels):
             raise QualityError(
                 "quality calibration requires one operating point and labeled accept/reject cases"
             )
-        thresholds = operating[0].get("thresholds")
-        if not isinstance(thresholds, dict):
+        thresholds = point.get("thresholds")
+        if not isinstance(thresholds, dict) or set(thresholds) != _CALIBRATION_THRESHOLDS:
             raise QualityError("quality calibration operating point has no thresholds")
         expected = {
             "min_words": self.min_words,
@@ -167,7 +255,53 @@ class QualityConfig:
                 "quality thresholds differ from the immutable calibration operating point; "
                 "provide a new labeled calibration record"
             )
-        return operating[0]
+        seen_cases: set[str] = set()
+        for case in cases:
+            if set(case) != _CALIBRATION_CASE_KEYS:
+                raise QualityError("quality calibration case fields do not match schema")
+            if case.get("schema_version") != 1 or case.get("calibration_id") != calibration_id:
+                raise QualityError("quality calibration case metadata is invalid")
+            case_id = case.get("case_id")
+            if not isinstance(case_id, str) or not case_id or case_id in seen_cases:
+                raise QualityError("quality calibration case_id is missing or duplicated")
+            seen_cases.add(case_id)
+            if case.get("human_label") not in {"accept", "reject"}:
+                raise QualityError(f"quality calibration case {case_id} has invalid human label")
+            if not all(isinstance(case.get(key), str) and case[key] for key in ("input", "target")):
+                raise QualityError(f"quality calibration case {case_id} has empty prose")
+            metrics = case.get("metrics")
+            if not isinstance(metrics, dict) or set(metrics) != {
+                "semantic_similarity",
+                "lexical_overlap",
+                "length_ratio",
+            }:
+                raise QualityError(f"quality calibration case {case_id} metrics are invalid")
+            if not all(
+                isinstance(value, (int, float))
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                for value in metrics.values()
+            ):
+                raise QualityError(f"quality calibration case {case_id} metrics are not finite")
+            failing = set()
+            if metrics["semantic_similarity"] < thresholds["semantic_min_similarity"]:
+                failing.add("semantic_similarity_below_min")
+            if metrics["lexical_overlap"] > thresholds["max_lexical_overlap"]:
+                failing.add("lexical_overlap_above_max")
+            if metrics["length_ratio"] < thresholds["min_length_ratio"]:
+                failing.add("length_ratio_below_min")
+            if metrics["length_ratio"] > thresholds["max_length_ratio"]:
+                failing.add("length_ratio_above_max")
+            expected_gate = case.get("expected_gate")
+            if case["human_label"] == "accept" and (expected_gate != "accepted" or failing):
+                raise QualityError(
+                    f"quality calibration accept case {case_id} fails operating point"
+                )
+            if case["human_label"] == "reject" and expected_gate not in failing:
+                raise QualityError(
+                    f"quality calibration reject case {case_id} is not rejected by its expected gate"
+                )
+        return point
 
     @property
     def calibration_sha256(self) -> str:
@@ -193,6 +327,12 @@ class QualityConfig:
                 "disable_semantic": self.disable_semantic,
                 "calibration_sha256": self.calibration_sha256,
                 "require_human_review": self.require_human_review,
+                "register_profiles_sha256": (
+                    sha256_file(self.register_profiles_path)
+                    if self.register_profiles_path is not None
+                    else None
+                ),
+                "minimum_stylometric_delta": self.minimum_stylometric_delta,
             },
             sort_keys=True,
             separators=(",", ":"),
@@ -241,6 +381,102 @@ class LocalSemanticScorer:
         if not math.isfinite(similarity):
             raise QualityError("local semantic similarity is not finite")
         return max(-1.0, min(1.0, similarity))
+
+
+class RegisterStyleScorer:
+    """Measure train-derived register proximity with the canonical analyzer."""
+
+    def __init__(self, profile_path: str | Path):
+        self.path = Path(profile_path).resolve(strict=False)
+        try:
+            value = json.loads(self.path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            raise QualityError(f"cannot read register profiles {self.path}: {exc}") from exc
+        if not isinstance(value, dict) or set(value) != {
+            "schema_version",
+            "artifact",
+            "profiles",
+        }:
+            raise QualityError("register profile artifact fields do not match schema")
+        if value["schema_version"] != 1 or value["artifact"] != "hoot.register-profiles":
+            raise QualityError("unsupported register profile artifact")
+        profiles = value["profiles"]
+        if not isinstance(profiles, dict) or not profiles:
+            raise QualityError("register profile artifact contains no profiles")
+
+        from holler_ml.stylometry.analyzer import FEATURE_NAMES
+
+        expected_features = set(FEATURE_NAMES)
+        validated: dict[str, dict[str, tuple[float, float]]] = {}
+        for key, profile in profiles.items():
+            if not isinstance(key, str) or not key:
+                raise QualityError("register profile key must be a nonempty string")
+            if not isinstance(profile, dict) or set(profile) != {"name", "targets"}:
+                raise QualityError(f"register profile {key!r} fields do not match schema")
+            if profile["name"] != key or not isinstance(profile["targets"], dict):
+                raise QualityError(f"register profile {key!r} identity is invalid")
+            if set(profile["targets"]) != expected_features:
+                raise QualityError(f"register profile {key!r} feature set is incomplete")
+            targets: dict[str, tuple[float, float]] = {}
+            for feature, bounds in profile["targets"].items():
+                if not isinstance(bounds, dict) or set(bounds) != {"min", "max"}:
+                    raise QualityError(
+                        f"register profile {key!r} target {feature!r} is invalid"
+                    )
+                low, high = bounds["min"], bounds["max"]
+                if (
+                    not isinstance(low, (int, float))
+                    or isinstance(low, bool)
+                    or not isinstance(high, (int, float))
+                    or isinstance(high, bool)
+                    or not math.isfinite(low)
+                    or not math.isfinite(high)
+                    or low > high
+                ):
+                    raise QualityError(
+                        f"register profile {key!r} target {feature!r} bounds are invalid"
+                    )
+                targets[feature] = (float(low), float(high))
+            validated[key] = targets
+        self._profiles = validated
+
+    @staticmethod
+    def _distance(values: list[float], targets: dict[str, tuple[float, float]]) -> float:
+        from holler_ml.stylometry.analyzer import FEATURE_NAMES
+
+        if len(values) != len(FEATURE_NAMES):
+            raise QualityError("stylometry analyzer returned the wrong feature count")
+        squared = []
+        for feature, raw_value in zip(FEATURE_NAMES, values):
+            value = float(raw_value)
+            if not math.isfinite(value):
+                raise QualityError("stylometry analyzer returned a non-finite feature")
+            low, high = targets[feature]
+            center = (low + high) / 2.0
+            # Width is the train-derived scale. Constant features fall back to
+            # a relative scale so one zero-variance dimension cannot dominate.
+            scale = max(high - low, abs(center) * 0.1, 1e-6)
+            if value < low:
+                deviation = (low - value) / scale
+            elif value > high:
+                deviation = (value - high) / scale
+            else:
+                deviation = 0.0
+            squared.append(deviation * deviation)
+        return math.sqrt(sum(squared) / len(squared))
+
+    def delta(self, input_text: str, target_text: str, register_name: str) -> float:
+        targets = self._profiles.get(register_name)
+        if targets is None:
+            raise QualityError(f"no train-derived style profile for register {register_name!r}")
+        from holler_ml.stylometry.analyzer import analyze_paragraph
+
+        input_distance = self._distance(analyze_paragraph(input_text), targets)
+        target_distance = self._distance(analyze_paragraph(target_text), targets)
+        delta = input_distance - target_distance
+        if not math.isfinite(delta):
+            raise QualityError("stylometric scorer returned a non-finite delta")
+        return delta
 
 
 def word_tokens(text: str) -> list[str]:
@@ -374,10 +610,13 @@ def evaluate_pair(
     config: QualityConfig = QualityConfig(),
     *,
     semantic_scorer: SemanticScorer | None = None,
+    style_scorer: StyleScorer | None = None,
 ) -> QualityResult:
     config.validate()
     if config.semantic_min_similarity is not None and semantic_scorer is None:
         raise QualityError("semantic gate requires a verified local semantic scorer")
+    if config.minimum_stylometric_delta is not None and style_scorer is None:
+        raise QualityError("stylometric gate requires a train-derived register profile scorer")
 
     input_text = record["input_text"]
     target_text = record["target_text"]
@@ -465,6 +704,21 @@ def evaluate_pair(
         ):
             reasons.append("semantic_similarity_below_min")
 
+    stylometric_delta = None
+    if style_scorer is not None:
+        stylometric_delta = style_scorer.delta(
+            input_text,
+            target_text,
+            record["register"]["name"],
+        )
+        if not math.isfinite(stylometric_delta):
+            raise QualityError("stylometric scorer returned a non-finite delta")
+        if (
+            config.minimum_stylometric_delta is not None
+            and stylometric_delta <= config.minimum_stylometric_delta
+        ):
+            reasons.append("target_not_closer_to_register_profile")
+
     reasons = list(dict.fromkeys(reasons))
     passed = not reasons
     latest_review = record["reviews"][-1] if record["reviews"] else None
@@ -483,7 +737,7 @@ def evaluate_pair(
         "semantic_similarity": semantic_similarity,
         "lexical_overlap": overlap,
         "length_ratio": ratio,
-        "stylometric_delta": None,
+        "stylometric_delta": stylometric_delta,
         "dialogue_preserved": dialogue_preserved,
         "numerals_preserved": numerals_preserved,
         "entities_preserved": entities_preserved,
@@ -535,6 +789,12 @@ def contamination_reasons(documents: list[PairDocument], threshold: float) -> di
                     )
                 if field == "input_text":
                     reason = "duplicate_input" if similarity == 1.0 else "near_duplicate_input"
+                    reasons[document.pair_id].append(reason)
+                elif (
+                    candidate.record["source"]["paragraph_id"]
+                    != document.record["source"]["paragraph_id"]
+                ):
+                    reason = "duplicate_target" if similarity == 1.0 else "near_duplicate_target"
                     reasons[document.pair_id].append(reason)
             prepared[document.pair_id] = (document, shingles)
             for value in shingles:
@@ -600,6 +860,156 @@ def retention_report(
     }
 
 
+_JOURNAL_KEYS = {
+    "schema_version",
+    "quality_config_sha256",
+    "quality_code_sha256",
+    "calibration_sha256",
+    "near_contamination_threshold",
+    "generation_manifest_sha256",
+    "split_manifest_sha256",
+    "retention",
+    "pairs",
+}
+_JOURNAL_PAIR_KEYS = {
+    "pair_id",
+    "old_pair_sha256",
+    "new_pair_sha256",
+    "quality",
+    "disposition",
+}
+
+
+def _quality_journal_path(run_dir: str | Path) -> Path:
+    return Path(run_dir).resolve(strict=False) / "mirrors" / "quality-update.json"
+
+
+def _write_quality_journal(
+    run_dir: str | Path,
+    config: QualityConfig,
+    generation_sha256: str,
+    split_path: Path,
+    results: list[tuple[PairDocument, QualityResult]],
+    retention: dict[str, Any],
+) -> Path:
+    pairs = []
+    for document, result in results:
+        if (
+            document.record["quality"] == result.quality
+            and document.record["disposition"] == result.disposition
+        ):
+            continue
+        updated = dict(document.record)
+        updated["quality"] = result.quality
+        updated["disposition"] = result.disposition
+        pairs.append(
+            {
+                "pair_id": document.pair_id,
+                "old_pair_sha256": sha256_file(document.path),
+                "new_pair_sha256": hashlib.sha256(canonical_json_bytes(updated)).hexdigest(),
+                "quality": result.quality,
+                "disposition": result.disposition,
+            }
+        )
+    path = _quality_journal_path(run_dir)
+    atomic_write_json(
+        path,
+        {
+            "schema_version": 1,
+            "quality_config_sha256": config.digest,
+            "quality_code_sha256": quality_code_sha256(),
+            "calibration_sha256": config.calibration_sha256,
+            "near_contamination_threshold": config.near_contamination_threshold,
+            "generation_manifest_sha256": generation_sha256,
+            "split_manifest_sha256": sha256_file(split_path),
+            "retention": retention,
+            "pairs": pairs,
+        },
+    )
+    return path
+
+
+def _recover_quality_journal(
+    run_dir: str | Path,
+    config: QualityConfig,
+    documents: list[PairDocument],
+    split_path: Path,
+    expected_results: list[tuple[PairDocument, QualityResult]],
+    expected_retention: dict[str, Any],
+) -> list[PairDocument]:
+    path = _quality_journal_path(run_dir)
+    if not path.is_file():
+        return documents
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise QualityError(f"cannot recover quality update journal {path}: {exc}") from exc
+    if not isinstance(value, dict) or set(value) != _JOURNAL_KEYS:
+        raise QualityError("quality update journal fields do not match schema")
+    if value.get("schema_version") != 1:
+        raise QualityError("unsupported quality update journal schema")
+    generation_path = verify_generation_manifest(run_dir, documents, verify_pair_bytes=False)
+    expected = {
+        "quality_config_sha256": config.digest,
+        "calibration_sha256": config.calibration_sha256,
+        "near_contamination_threshold": config.near_contamination_threshold,
+        "generation_manifest_sha256": sha256_file(generation_path),
+        "split_manifest_sha256": sha256_file(split_path),
+        "quality_code_sha256": quality_code_sha256(),
+        "retention": expected_retention,
+    }
+    for key, expected_value in expected.items():
+        if value.get(key) != expected_value:
+            raise QualityError(f"quality update journal {key} does not match this resume")
+    if not isinstance(value.get("retention"), dict) or not isinstance(value.get("pairs"), list):
+        raise QualityError("quality update journal payload is invalid")
+    by_id = {document.pair_id: document for document in documents}
+    results_by_id = {document.pair_id: result for document, result in expected_results}
+    seen: set[str] = set()
+    for row in value["pairs"]:
+        if not isinstance(row, dict) or set(row) != _JOURNAL_PAIR_KEYS:
+            raise QualityError("quality update journal pair fields do not match schema")
+        pair_id = row.get("pair_id")
+        document = by_id.get(pair_id)
+        if document is None or pair_id in seen:
+            raise QualityError(f"quality update journal has unknown/duplicate pair_id: {pair_id}")
+        seen.add(pair_id)
+        expected_result = results_by_id[pair_id]
+        if (
+            row.get("quality") != expected_result.quality
+            or row.get("disposition") != expected_result.disposition
+        ):
+            raise QualityError(f"quality update journal result is stale or invalid for {pair_id}")
+        current_sha256 = sha256_file(document.path)
+        if current_sha256 == row.get("new_pair_sha256"):
+            continue
+        if current_sha256 != row.get("old_pair_sha256"):
+            raise QualityError(
+                f"quality update journal cannot authorize current bytes for {pair_id}"
+            )
+        update_mutable_fields(
+            document,
+            quality=row.get("quality"),
+            disposition=row.get("disposition"),
+        )
+        if sha256_file(document.path) != row.get("new_pair_sha256"):
+            raise QualityError(f"quality update journal produced unexpected bytes for {pair_id}")
+    current_documents = load_pair_documents(run_dir)
+    write_quality_manifest(
+        run_dir,
+        current_documents,
+        quality_config_sha256=value["quality_config_sha256"],
+        quality_code_sha256=value["quality_code_sha256"],
+        split_manifest=split_path,
+        verified_generation_sha256=value["generation_manifest_sha256"],
+        calibration_sha256=value["calibration_sha256"],
+        near_contamination_threshold=value["near_contamination_threshold"],
+        retention=value["retention"],
+    )
+    path.unlink()
+    return current_documents
+
+
 @dataclass(frozen=True)
 class ValidationSummary:
     total: int
@@ -612,12 +1022,37 @@ class ValidationSummary:
     quality_manifest: Path | None
 
 
+def _evaluate_documents(
+    documents: list[PairDocument],
+    config: QualityConfig,
+    semantic_scorer: SemanticScorer | None,
+    style_scorer: StyleScorer | None,
+    corpus_reasons: dict[str, list[str]],
+) -> list[tuple[PairDocument, QualityResult]]:
+    results = []
+    for document in documents:
+        result = evaluate_pair(
+            document.record,
+            config,
+            semantic_scorer=semantic_scorer,
+            style_scorer=style_scorer,
+        )
+        if additional := corpus_reasons.get(document.pair_id):
+            quality = dict(result.quality)
+            quality["reasons"] = list(dict.fromkeys([*quality["reasons"], *additional]))
+            quality["passed"] = False
+            result = QualityResult(quality=quality, disposition="rejected")
+        results.append((document, result))
+    return results
+
+
 def validate_run(
     run_dir: str | Path,
     config: QualityConfig = QualityConfig(),
     *,
     split_manifest: str | Path | None = None,
     semantic_scorer: SemanticScorer | None = None,
+    style_scorer: StyleScorer | None = None,
     strict: bool = False,
     write: bool = True,
 ) -> ValidationSummary:
@@ -627,7 +1062,35 @@ def validate_run(
     config.calibration
     if config.semantic_min_similarity is not None and semantic_scorer is None:
         semantic_scorer = LocalSemanticScorer()
+    if config.register_profiles_path is not None and style_scorer is None:
+        style_scorer = RegisterStyleScorer(config.register_profiles_path)
     documents = load_pair_documents(run_dir)
+    split_path = discover_split_manifest(run_dir, split_manifest)
+    validate_split_manifest_provenance(run_dir, split_path)
+    assignments = load_split_assignments(split_path)
+    validate_split_integrity(documents, assignments)
+    corpus_reasons = contamination_reasons(documents, config.near_contamination_threshold)
+    results = _evaluate_documents(
+        documents,
+        config,
+        semantic_scorer,
+        style_scorer,
+        corpus_reasons,
+    )
+    retention = retention_report(documents, results)
+    if _quality_journal_path(run_dir).is_file():
+        if not write:
+            raise QualityError("dry-run cannot recover a pending quality update journal")
+        documents = _recover_quality_journal(
+            run_dir,
+            config,
+            documents,
+            split_path,
+            results,
+            retention,
+        )
+        result_by_id = {document.pair_id: result for document, result in results}
+        results = [(document, result_by_id[document.pair_id]) for document in documents]
     try:
         generation_path = verify_generation_manifest(run_dir, documents)
     except SchemaError as pristine_error:
@@ -641,23 +1104,11 @@ def validate_run(
             raise pristine_error
         generation_path = verify_generation_manifest(run_dir, documents, verify_pair_bytes=False)
     generation_sha256 = hashlib.sha256(generation_path.read_bytes()).hexdigest()
-    split_path = discover_split_manifest(run_dir, split_manifest)
-    validate_split_manifest_provenance(run_dir, split_path)
-    assignments = load_split_assignments(split_path)
-    validate_split_integrity(documents, assignments)
-    corpus_reasons = contamination_reasons(documents, config.near_contamination_threshold)
-
-    results: list[tuple[PairDocument, QualityResult]] = []
     counts = {"accepted": 0, "rejected": 0, "needs_review": 0}
     changed = 0
+    result_by_id = {document.pair_id: result for document, result in results}
     for document in documents:
-        result = evaluate_pair(document.record, config, semantic_scorer=semantic_scorer)
-        if additional := corpus_reasons.get(document.pair_id):
-            quality = dict(result.quality)
-            quality["reasons"] = list(dict.fromkeys([*quality["reasons"], *additional]))
-            quality["passed"] = False
-            result = QualityResult(quality=quality, disposition="rejected")
-        results.append((document, result))
+        result = result_by_id[document.pair_id]
         counts[result.disposition] += 1
         if (
             document.record["quality"] != result.quality
@@ -666,6 +1117,16 @@ def validate_run(
             changed += 1
 
     if write:
+        journal_path = None
+        if changed:
+            journal_path = _write_quality_journal(
+                run_dir,
+                config,
+                generation_sha256,
+                split_path,
+                results,
+                retention,
+            )
         for document, result in results:
             if (
                 document.record["quality"] != result.quality
@@ -688,8 +1149,11 @@ def validate_run(
             split_manifest=split_path,
             verified_generation_sha256=generation_sha256,
             calibration_sha256=config.calibration_sha256,
-            retention=retention_report(documents, results),
+            near_contamination_threshold=config.near_contamination_threshold,
+            retention=retention,
         )
+        if journal_path is not None:
+            journal_path.unlink()
 
     summary = ValidationSummary(
         total=len(documents),
@@ -697,7 +1161,7 @@ def validate_run(
         rejected=counts["rejected"],
         needs_review=counts["needs_review"],
         changed=changed,
-        calibration_sha256=config.digest,
+        calibration_sha256=config.calibration_sha256,
         split_manifest=split_path,
         quality_manifest=quality_manifest,
     )
@@ -719,6 +1183,7 @@ def quality_code_sha256() -> str:
 
 __all__ = [
     "LocalSemanticScorer",
+    "RegisterStyleScorer",
     "QualityConfig",
     "QualityError",
     "QualityResult",

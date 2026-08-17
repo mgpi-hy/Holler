@@ -4,6 +4,8 @@ import hashlib
 import json
 from pathlib import Path
 
+import pytest
+
 from holler_ml.training.__main__ import main
 from holler_ml.training.schema import load_pair_documents
 
@@ -65,9 +67,37 @@ def test_validate_dry_run_is_read_only(record_factory, run_factory, tmp_path: Pa
 
 
 def test_cli_validate_then_assemble_without_network(
-    record_factory, run_factory, tmp_path: Path
+    record_factory, run_factory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
+    from holler_ml.stylometry import analyzer
+
     run = run_factory(tmp_path, [record_factory()])
+    profile_path = tmp_path / "register_profiles.json"
+    profile_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "artifact": "hoot.register-profiles",
+                "profiles": {
+                    "spare": {
+                        "name": "spare",
+                        "targets": {
+                            name: {"min": 0.0, "max": 1.0}
+                            for name in analyzer.FEATURE_NAMES
+                        },
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    vectors = iter(
+        [
+            [2.0] * len(analyzer.FEATURE_NAMES),
+            [0.5] * len(analyzer.FEATURE_NAMES),
+        ]
+    )
+    monkeypatch.setattr(analyzer, "analyze_paragraph", lambda _text: next(vectors))
     assert (
         main(
             [
@@ -75,6 +105,8 @@ def test_cli_validate_then_assemble_without_network(
                 "--run",
                 str(run),
                 "--no-semantic",
+                "--register-profiles",
+                str(profile_path),
             ]
         )
         == 0

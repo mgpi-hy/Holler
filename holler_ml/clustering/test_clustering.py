@@ -566,6 +566,7 @@ class TestRunPipeline:
             "variance_bounds.json",
             "pipeline_params.json",
             "registers.json",
+            "register_profiles.json",
             "register_profiles.ron",
             "fit_state.json",
             "coverage_report.json",
@@ -592,6 +593,16 @@ class TestRunPipeline:
         assert "profiles: {" in ron
         assert "RegisterProfile(" in ron
         assert "FeatureTarget(min:" in ron
+        profile_json = json.loads(
+            (output_dir / "register_profiles.json").read_text(encoding="utf-8")
+        )
+        assert profile_json["artifact"] == "hoot.register-profiles"
+        assert profile_json["profiles"]
+        assert all(
+            set(target) == {"min", "max"}
+            for profile in profile_json["profiles"].values()
+            for target in profile["targets"].values()
+        )
 
     def test_cluster_assignments_valid_json_list(self, tmp_path):
         from holler_ml.clustering.engine import run_pipeline
@@ -874,6 +885,7 @@ class TestHeldOutIsolation:
         second_dir, _ = self._run(tmp_path / "second", held_out_value=-1_000.0)
 
         for filename in (
+            "register_profiles.json",
             "register_profiles.ron",
             "cross_reference.json",
             "variance_bounds.json",

@@ -33,6 +33,10 @@ def test_assembly_is_deterministic_and_matches_inference_envelope(
         component_id="component-2",
         split="validation",
         variant=1,
+        input_text=(
+            "After midnight, Bob heard Alice say, “Bring 42 candles to the old station.” "
+            "Rain ran down the dark platform windows."
+        ),
         target_text=(
             "Alice met Bob after midnight and repeated, “Bring 42 candles to the old station.”"
         ),
@@ -44,6 +48,9 @@ def test_assembly_is_deterministic_and_matches_inference_envelope(
         component_id="component-3",
         split="test",
         variant=2,
+        input_text=(
+            "Dawn silvered the rails as Alice and Bob counted 42 candles beneath the station clock."
+        ),
         target_text="At dawn, Alice and Bob counted 42 candles while rain silvered the station.",
     )
     run = run_factory(tmp_path, [test, train, validation])
@@ -76,6 +83,16 @@ def test_assembly_is_deterministic_and_matches_inference_envelope(
     )
 
 
+def test_assembly_rejects_accepted_pair_without_register_profile_delta(
+    record_factory, run_factory, tmp_path: Path
+) -> None:
+    pair = record_factory(accepted=True)
+    pair[0]["quality"]["stylometric_delta"] = None
+    run = run_factory(tmp_path, [pair])
+    with pytest.raises(CompilerError, match="register-profile delta"):
+        assemble_run(run, CompilerConfig(minimum_examples_per_register=1), strict=True)
+
+
 def test_pair_file_order_does_not_control_jsonl_order(
     record_factory, run_factory, tmp_path: Path
 ) -> None:
@@ -86,6 +103,10 @@ def test_pair_file_order_does_not_control_jsonl_order(
             work_id=f"w-{index}",
             component_id=f"c-{index}",
             variant=index,
+            input_text=(
+                f"In district {index}, Alice handed Bob 42 candles while rain crossed the "
+                f"platform beside station marker {index}."
+            ),
             target_text=f"Alice and Bob carried 42 candles through station number {index} in rain.",
         )
         for index in (3, 1, 2)
@@ -196,5 +217,60 @@ def test_unattested_pair_mutation_blocks_assembly(
     )
     pair_path.write_text(json.dumps(record), encoding="utf-8")
     with pytest.raises(SchemaError, match="quality manifest does not match current canonical"):
+        assemble_run(run, CompilerConfig(minimum_examples_per_register=1))
+    assert not (run / "datasets").exists()
+
+
+def test_quality_manifest_schema_must_be_complete_before_assembly(
+    record_factory, run_factory, tmp_path: Path
+) -> None:
+    run = run_factory(tmp_path, [record_factory(accepted=True)])
+    path = run / "mirrors" / "quality-manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["untracked_policy"] = "silently trust me"
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(SchemaError, match="unknown fields"):
+        assemble_run(run, CompilerConfig(minimum_examples_per_register=1))
+    assert not (run / "datasets").exists()
+
+
+def test_pair_calibration_must_match_authorizing_quality_manifest(
+    record_factory, run_factory, tmp_path: Path
+) -> None:
+    run = run_factory(tmp_path, [record_factory(accepted=True)])
+    path = run / "mirrors" / "quality-manifest.json"
+    manifest = json.loads(path.read_text())
+    manifest["calibration_sha256"] = "0" * 64
+    path.write_text(json.dumps(manifest), encoding="utf-8")
+    with pytest.raises(CompilerError, match="calibration disagrees"):
+        assemble_run(run, CompilerConfig(minimum_examples_per_register=1))
+    assert not (run / "datasets").exists()
+
+
+def test_compiler_rechecks_calibrated_cross_split_near_contamination(
+    record_factory, run_factory, tmp_path: Path
+) -> None:
+    shared_input = (
+        "Rain ticked against the station window as Alice asked Bob to bring 42 candles at dusk."
+    )
+    train = record_factory(
+        accepted=True,
+        input_text=shared_input,
+        paragraph_id="train-paragraph",
+        work_id="train-work",
+        component_id="train-component",
+    )
+    test = record_factory(
+        accepted=True,
+        input_text=shared_input + " Tonight.",
+        target_text="At dawn, Alice and Bob counted 42 candles beside a rain-dark station.",
+        paragraph_id="test-paragraph",
+        work_id="test-work",
+        component_id="test-component",
+        split="test",
+        variant=1,
+    )
+    run = run_factory(tmp_path, [train, test])
+    with pytest.raises(CompilerError, match="cross-split near-input contamination"):
         assemble_run(run, CompilerConfig(minimum_examples_per_register=1))
     assert not (run / "datasets").exists()

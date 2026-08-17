@@ -13,6 +13,7 @@ from holler_ml.training.quality import (
     LocalSemanticScorer,
     QualityConfig,
     QualityError,
+    RegisterStyleScorer,
     evaluate_pair,
     lexical_overlap,
     validate_run,
@@ -94,6 +95,14 @@ class _FixedSemanticScorer:
         return self.value
 
 
+class _FixedStyleScorer:
+    def __init__(self, value: float):
+        self.value = value
+
+    def delta(self, _input: str, _target: str, _register: str) -> float:
+        return self.value
+
+
 def test_optional_semantic_gate_uses_injected_offline_oracle(record_factory) -> None:
     record, _ = record_factory()
     config = QualityConfig(max_lexical_overlap=0.99, semantic_min_similarity=0.8)
@@ -103,6 +112,57 @@ def test_optional_semantic_gate_uses_injected_offline_oracle(record_factory) -> 
     assert "semantic_similarity_below_min" not in passed.quality["reasons"]
     with pytest.raises(QualityError, match="verified local semantic scorer"):
         evaluate_pair(record, config)
+
+
+def test_train_derived_style_delta_requires_target_to_be_closer(
+    record_factory, tmp_path: Path
+) -> None:
+    record, _ = record_factory()
+    profile_path = tmp_path / "register_profiles.json"
+    profile_path.write_text("{}", encoding="utf-8")
+    config = QualityConfig(
+        semantic_min_similarity=None,
+        disable_semantic=True,
+        register_profiles_path=profile_path,
+        minimum_stylometric_delta=0.0,
+    )
+    failed = evaluate_pair(record, config, style_scorer=_FixedStyleScorer(0.0))
+    passed = evaluate_pair(record, config, style_scorer=_FixedStyleScorer(0.01))
+    assert "target_not_closer_to_register_profile" in failed.quality["reasons"]
+    assert failed.quality["stylometric_delta"] == 0.0
+    assert "target_not_closer_to_register_profile" not in passed.quality["reasons"]
+    assert passed.quality["stylometric_delta"] == 0.01
+    with pytest.raises(QualityError, match="train-derived register profile"):
+        evaluate_pair(record, config)
+
+
+def test_register_style_scorer_validates_profile_and_uses_canonical_features(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from holler_ml.stylometry import analyzer
+
+    profile_path = tmp_path / "register_profiles.json"
+    targets = {name: {"min": 0.0, "max": 1.0} for name in analyzer.FEATURE_NAMES}
+    profile_path.write_text(
+        json.dumps(
+            {
+                "schema_version": 1,
+                "artifact": "hoot.register-profiles",
+                "profiles": {"measured": {"name": "measured", "targets": targets}},
+            }
+        ),
+        encoding="utf-8",
+    )
+    vectors = iter([[2.0] * len(analyzer.FEATURE_NAMES), [0.5] * len(analyzer.FEATURE_NAMES)])
+    monkeypatch.setattr(analyzer, "analyze_paragraph", lambda _text: next(vectors))
+    scorer = RegisterStyleScorer(profile_path)
+    assert scorer.delta("draft", "human", "measured") == pytest.approx(1.0)
+
+    malformed = json.loads(profile_path.read_text(encoding="utf-8"))
+    malformed["profiles"]["measured"]["targets"].pop(analyzer.FEATURE_NAMES[0])
+    profile_path.write_text(json.dumps(malformed), encoding="utf-8")
+    with pytest.raises(QualityError, match="feature set is incomplete"):
+        RegisterStyleScorer(profile_path)
 
 
 def test_local_semantic_scorer_disables_network_and_remote_code(
@@ -153,6 +213,14 @@ def test_validation_updates_only_mutable_fields(
     assert after.record["disposition"] == "accepted"
     assert after.record["quality"]["passed"] is True
     assert immutable_sha256(after.record) == before.immutable_sha256
+    assert (
+        summary.calibration_sha256
+        == hashlib.sha256(
+            (
+                Path(__file__).parents[2] / "tests/fixtures/hoot/mirror-quality-cases.jsonl"
+            ).read_bytes()
+        ).hexdigest()
+    )
 
 
 def test_malformed_hash_aborts_before_any_pair_update(
@@ -350,6 +418,18 @@ def test_quality_manifest_attests_every_post_validation_pair(
     }
 
 
+def test_retention_report_surfaces_zero_retention_rare_strata(
+    record_factory, run_factory, tmp_path: Path
+) -> None:
+    pair = record_factory(input_text="Alice briefly mentioned candles to Bob.")
+    run = run_factory(tmp_path, [pair])
+    summary = validate_run(run, QualityConfig(semantic_min_similarity=None, disable_semantic=True))
+    manifest = json.loads(summary.quality_manifest.read_text())
+    assert "rare_feature:dialogue" in manifest["retention"]["zero_accepted_strata"]
+    assert "rare_feature:numerals" in manifest["retention"]["zero_accepted_strata"]
+    assert manifest["retention"]["rejection_reasons"]["missing_numeral:42"] == 1
+
+
 def test_changed_threshold_requires_new_labeled_calibration() -> None:
     config = QualityConfig(
         max_lexical_overlap=0.99,
@@ -358,6 +438,29 @@ def test_changed_threshold_requires_new_labeled_calibration() -> None:
     )
     with pytest.raises(QualityError, match="new labeled calibration record"):
         config.calibration
+
+
+def test_calibration_schema_and_model_lock_fail_closed(tmp_path: Path) -> None:
+    source = Path(__file__).parents[2] / "tests/fixtures/hoot/mirror-quality-cases.jsonl"
+    rows = [json.loads(line) for line in source.read_text().splitlines()]
+    del rows[1]["metrics"]
+    malformed = tmp_path / "malformed-calibration.jsonl"
+    malformed.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+    with pytest.raises(QualityError, match="case fields do not match schema"):
+        QualityConfig(
+            semantic_min_similarity=None,
+            disable_semantic=True,
+            calibration_path=malformed,
+        ).calibration
+
+    wrong_lock = tmp_path / "wrong-model-lock.toml"
+    wrong_lock.write_text("schema_version = 1\n", encoding="utf-8")
+    with pytest.raises(QualityError, match="configured model lock"):
+        QualityConfig(
+            semantic_min_similarity=None,
+            disable_semantic=True,
+            model_lock_path=wrong_lock,
+        ).calibration
 
 
 @pytest.mark.parametrize(
@@ -442,6 +545,54 @@ def test_validation_resume_is_idempotent_through_quality_manifest(
     assert first.calibration_sha256 == second.calibration_sha256
 
 
+def test_interrupted_multi_pair_quality_update_resumes_from_atomic_journal(
+    record_factory, run_factory, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    first = record_factory(paragraph_id="p-1", work_id="w-1", component_id="c-1")
+    second = record_factory(
+        paragraph_id="p-2",
+        work_id="w-2",
+        component_id="c-2",
+        variant=1,
+        input_text=(
+            "Before dawn, Alice met Bob beneath the station clock and said, "
+            "“Bring 42 candles to the old station.”"
+        ),
+        target_text=(
+            "Alice found Bob beneath the station clock before dawn. “Bring 42 candles to the "
+            "old station,” she said."
+        ),
+    )
+    run = run_factory(tmp_path, [first, second])
+    pair_paths = sorted((run / "mirrors" / "pairs").glob("*.json"))
+    before = {path.name: path.read_bytes() for path in pair_paths}
+
+    import holler_ml.training.quality as quality_module
+
+    original_update = quality_module.update_mutable_fields
+    calls = 0
+
+    def fail_second_update(*args, **kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 2:
+            raise OSError("injected mid-batch interruption")
+        return original_update(*args, **kwargs)
+
+    monkeypatch.setattr(quality_module, "update_mutable_fields", fail_second_update)
+    config = QualityConfig(semantic_min_similarity=None, disable_semantic=True)
+    with pytest.raises(OSError, match="mid-batch interruption"):
+        validate_run(run, config)
+    assert (run / "mirrors" / "quality-update.json").is_file()
+    assert sum(path.read_bytes() != before[path.name] for path in pair_paths) == 1
+
+    monkeypatch.setattr(quality_module, "update_mutable_fields", original_update)
+    summary = validate_run(run, config)
+    assert summary.changed == 0
+    assert not (run / "mirrors" / "quality-update.json").exists()
+    assert summary.quality_manifest is not None
+
+
 def test_same_split_duplicate_input_rejects_only_stable_later_pair(
     record_factory, run_factory, tmp_path: Path
 ) -> None:
@@ -460,6 +611,38 @@ def test_same_split_duplicate_input_rejects_only_stable_later_pair(
         document
         for document in documents
         if "duplicate_input" in document.record["quality"]["reasons"]
+    ]
+    assert [document.pair_id for document in rejected] == [
+        max(first[0]["pair_id"], second[0]["pair_id"])
+    ]
+
+
+def test_same_split_duplicate_human_target_from_distinct_paragraph_is_rejected(
+    record_factory, run_factory, tmp_path: Path
+) -> None:
+    target = "Alice and Bob carried 42 candles through the rain to the old station at dusk."
+    first = record_factory(
+        paragraph_id="p-1",
+        work_id="w-1",
+        component_id="c-1",
+        target_text=target,
+        input_text="At dusk, Alice asked Bob to take 42 candles through rain to the station.",
+    )
+    second = record_factory(
+        paragraph_id="p-2",
+        work_id="w-2",
+        component_id="c-2",
+        variant=1,
+        target_text=target,
+        input_text="Rain crossed the station as Bob and Alice moved a crate containing 42 candles.",
+    )
+    run = run_factory(tmp_path, [second, first])
+    validate_run(run, QualityConfig(semantic_min_similarity=None, disable_semantic=True))
+    documents = load_pair_documents(run)
+    rejected = [
+        document
+        for document in documents
+        if "duplicate_target" in document.record["quality"]["reasons"]
     ]
     assert [document.pair_id for document in rejected] == [
         max(first[0]["pair_id"], second[0]["pair_id"])

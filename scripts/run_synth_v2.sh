@@ -1,9 +1,37 @@
 #!/usr/bin/env bash
-# Run synth for V2 registers using conservative bounded batches.
-# Uses Claude CLI with Max billing (Opus model).
-# Supports resumption: safe to re-run if interrupted.
+# Compatibility entry point for the retired V2 mirror generator.
 
 set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+run_synth_v2.sh is a retired compatibility entry point.
+
+The V2 generator cannot safely delegate because its ad-hoc JSONL inputs do not
+carry the canonical HOOT split, provenance, generation-contract, or pair-state
+manifests. Use the current pipeline instead:
+
+  python -m holler_ml.hoot plan --config hoot.example.toml --from mirror-prepare
+  python -m holler_ml.hoot run --config hoot.example.toml --through mirror-assemble
+
+The second command reaches provider-backed mirror generation and can incur
+charges when that stage is not already verified. Review the plan first.
+
+To reproduce the historical V2 behavior exactly, with its weaker provenance
+contract, pass both:
+
+  scripts/run_synth_v2.sh --legacy-execute --acknowledge-provider-costs
+
+The legacy path is retained only for reproducibility and is not a supported way
+to produce new training data.
+EOF
+}
+
+if [[ "${1:-}" != "--legacy-execute" || "${2:-}" != "--acknowledge-provider-costs" || "$#" -ne 2 ]]; then
+    usage
+    exit 0
+fi
+
 cd "$(dirname "$0")/.."
 
 SYNTH_BIN="./target/release/holler-synth.exe"
@@ -20,13 +48,9 @@ MAX_FAILURES="${MAX_FAILURES:-5}"
 MAX_CONSECUTIVE_FAILURES="${MAX_CONSECUTIVE_FAILURES:-3}"
 RETRY_FAILED="${RETRY_FAILED:-0}"
 
-for REGISTER in $REGISTERS_TO_RUN; do
-    echo ""
-    echo "=========================================="
-    echo "  Synthesizing: ${REGISTER}"
-    echo "=========================================="
-    echo ""
+echo "WARNING: running the retired V2 generator; provider charges may apply." >&2
 
+for REGISTER in $REGISTERS_TO_RUN; do
     EXTRA_ARGS=()
     if [[ "$RETRY_FAILED" == "1" ]]; then
         EXTRA_ARGS+=(--retry-failed)
@@ -45,19 +69,6 @@ for REGISTER in $REGISTERS_TO_RUN; do
         --max-consecutive-failures "$MAX_CONSECUTIVE_FAILURES" \
         --similarity-threshold 0.92 \
         "${EXTRA_ARGS[@]}"
-
-    echo ""
-    echo "  Done: ${REGISTER}"
-    echo ""
 done
 
-echo ""
-echo "=========================================="
-echo "  All registers complete"
-echo "=========================================="
-echo ""
-echo "Training data in: ${OUTPUT}/"
-ls -la "$OUTPUT"/*.jsonl 2>/dev/null
-echo ""
-echo "Total lines:"
-wc -l "$OUTPUT"/*.jsonl 2>/dev/null
+echo "Legacy training data written under: ${OUTPUT}/"

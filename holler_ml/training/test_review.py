@@ -1,12 +1,14 @@
 from __future__ import annotations
 
 import csv
+import json
 from pathlib import Path
 
 import pytest
 
 from holler_ml.training.review import ReviewError, apply_reviews, export_review_sample
 from holler_ml.training.schema import (
+    SchemaError,
     immutable_sha256,
     load_pair_documents,
     verify_pair_state_manifest,
@@ -85,6 +87,12 @@ def test_shuffled_review_rows_apply_to_ids_not_line_numbers(
     assert state_path == run / "mirrors" / "review-manifest.json"
     # Reapplying the identical keyed decisions is idempotent.
     assert apply_reviews(run, csv_path).changed == 0
+    review_manifest_path = run / "mirrors" / "review-manifest.json"
+    malformed = json.loads(review_manifest_path.read_text())
+    malformed["untracked_review_state"] = True
+    review_manifest_path.write_text(json.dumps(malformed), encoding="utf-8")
+    with pytest.raises(SchemaError, match="review manifest has unknown fields"):
+        verify_pair_state_manifest(run, load_pair_documents(run))
 
 
 def test_duplicate_or_unknown_pair_ids_abort_all_review_writes(

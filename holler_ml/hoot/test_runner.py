@@ -188,6 +188,77 @@ def test_verify_detects_post_run_corruption(tmp_path: Path) -> None:
         runner.verify()
 
 
+def test_status_reports_paid_lifecycle_and_marks_corrupt_output_stale(
+    tmp_path: Path,
+) -> None:
+    config_path = tmp_path / "hoot.toml"
+    config_path.write_text(
+        """\
+schema_version = 1
+stages = ["lora-train", "validate", "runtime-bundle"]
+
+[workspace]
+root = "."
+run_dir = "run"
+
+[models]
+embedding_revision = "1110a243fdf4706b3f48f1d95db1a4f5529b4d41"
+synthesis_model = "claude-opus-4-1-20250805"
+beat_model = "claude-opus-4-1-20250805"
+training_model = "Qwen/Qwen3.5-27B"
+
+[registers]
+minimum_examples = 1
+
+[training]
+base_model = "Qwen/Qwen3.5-27B"
+minimum_examples_per_register = 1
+
+[external]
+submit_training = true
+paid_validation = true
+
+[stage.lora-train]
+command = ["fake", "train", "--wait"]
+inputs = ["dataset.json"]
+outputs = ["run/adapters.ron"]
+
+[stage.validate]
+command = ["fake", "validate"]
+inputs = ["run/adapters.ron"]
+outputs = ["run/validation/report.json"]
+
+[stage.runtime-bundle]
+command = ["fake", "bundle"]
+inputs = ["run/validation/report.json"]
+outputs = ["run/runtime-bundle/bundle-manifest.json"]
+""",
+        encoding="utf-8",
+    )
+    (tmp_path / "dataset.json").write_text("{}", encoding="utf-8")
+    config = HootConfig.load(config_path)
+
+    def execute(_stage: Stage, stage_config, _command: tuple[str, ...]) -> None:
+        for output in stage_config.outputs:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text("verified", encoding="utf-8")
+
+    runner = HootRunner(config, executor=execute)
+    runner.run(allow_submit_training=True)
+    statuses = {row["stage"]: row["status"] for row in runner.status()["stages"]}
+    assert statuses == {
+        "lora-train": "trained",
+        "validate": "validated",
+        "runtime-bundle": "bundled",
+    }
+
+    (tmp_path / "run/runtime-bundle/bundle-manifest.json").write_text(
+        "corrupt", encoding="utf-8"
+    )
+    stale = {row["stage"]: row["status"] for row in runner.status()["stages"]}
+    assert stale["runtime-bundle"] == "stale"
+
+
 def test_stage_selection_rejects_invalid_combinations(tmp_path: Path) -> None:
     runner = _runner(tmp_path)
     with pytest.raises(ValueError, match="only one"):

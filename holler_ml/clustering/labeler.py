@@ -265,6 +265,7 @@ def export_register_profiles(
     ids: list[str],
     sigma_multiplier: float = 1.0,
     output_path: str | Path = "register_profiles.ron",
+    json_output_path: str | Path | None = None,
 ) -> Path:
     """Export stylometric target profiles for HOLLER's revision pipeline.
 
@@ -300,6 +301,7 @@ def export_register_profiles(
         "RegisterProfiles(",
         "    profiles: {",
     ]
+    json_profiles: dict[str, dict] = {}
 
     for reg in register_map.get("registers", []):
         name = reg["name"]
@@ -314,6 +316,7 @@ def export_register_profiles(
         stds = subset.std(axis=0)
 
         ron_name = json.dumps(name, ensure_ascii=False)
+        json_targets: dict[str, dict[str, float]] = {}
         lines.append(f"        {ron_name}: RegisterProfile(")
         lines.append(f"            name: {ron_name},")
         lines.append("            targets: {")
@@ -333,9 +336,13 @@ def export_register_profiles(
             lines.append(
                 f"                {ron_feature}: FeatureTarget(min: {lo:.6}, max: {hi:.6}),"
             )
+            # Match the six-decimal runtime RON exactly so training and
+            # runtime never score against subtly different profile bounds.
+            json_targets[feat_name] = {"min": round(lo, 6), "max": round(hi, 6)}
 
         lines.append("            },")
         lines.append("        ),")
+        json_profiles[name] = {"name": name, "targets": json_targets}
 
     lines.append("    },")
     lines.append(")")
@@ -345,6 +352,23 @@ def export_register_profiles(
         fh.write("\n".join(lines))
 
     print(f"Wrote {output_path}", file=sys.stderr)
+    if json_output_path is not None:
+        json_path = Path(json_output_path)
+        json_path.parent.mkdir(parents=True, exist_ok=True)
+        with open(json_path, "w", encoding="utf-8") as fh:
+            json.dump(
+                {
+                    "schema_version": HOLLER_ML_SCHEMA_VERSION,
+                    "artifact": "hoot.register-profiles",
+                    "profiles": json_profiles,
+                },
+                fh,
+                ensure_ascii=False,
+                indent=2,
+                sort_keys=True,
+            )
+            fh.write("\n")
+        print(f"Wrote {json_path}", file=sys.stderr)
     return output_path
 
 

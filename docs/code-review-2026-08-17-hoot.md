@@ -37,21 +37,45 @@ These fingerprints, not HEAD cleanliness, are the invariant because two protecte
 
 | ID | Severity | Status | Finding | Evidence |
 |---|---|---|---|---|
-| HOOT-001 | Critical | Open | The advertised full pipeline is incomplete and has no runtime-bundle handoff. | `SPEC.md:96-152`; `scripts/run_pipeline.sh:42-254` |
-| HOOT-002 | Critical | Open | Embedding blocks on a manual Colab exchange despite a local CLI and has no pinned model/input manifest. | `scripts/run_pipeline.sh:90-113`; `holler_ml/embedding/__main__.py:11-35`; `embedder.py:18-124` |
-| HOOT-003 | Critical | Open | Synthetic inputs are prompted toward the target literary register rather than the current drafter distribution. | `SPEC.md:140-144`; `holler-synth/src/claude.rs:126-169,296-326` |
-| HOOT-004 | Critical | Open | Training messages do not match runtime revision messages. | `holler-synth/src/jsonl.rs:21-60`; `holler-core/src/revision/routing.rs:22-47` |
-| HOOT-005 | Critical | Open | Synthesis derives flanking context from sparse register membership order, not narrative order. | `holler-synth/src/pipeline.rs:150-184`; `holler_ml/clustering/engine.py:324-360` |
-| HOOT-006 | Critical | Open | Synthesis can mark an example complete before writing it, causing silent permanent loss on crash. | `holler-synth/src/pipeline.rs:278-290`; `holler-synth/src/progress.rs:10-18` |
-| HOOT-007 | Critical | Open | The primary path has no work-grouped validation/test split and corpus export loses the metadata required to create one. | `holler-corpus/src/store.rs:166-188`; `scripts/run_pipeline.sh:224-247` |
-| HOOT-008 | High | Open | Mirror quality is gated only by an upper whitespace bag-of-words similarity threshold. | `holler-synth/src/pipeline.rs:15-57,239-254` |
-| HOOT-009 | High | Open | Shell training defaults conflict with discovery and SPEC model/hyperparameter settings. | `scripts/run_pipeline.sh:28,236-244`; `holler_ml/clustering/labeler.py:55-61,126-136`; `SPEC.md:128,148` |
-| HOOT-010 | High | Open | Paid training is non-idempotent and pipeline completion means only job submission. | `scripts/run_pipeline.sh:224-257`; `holler-lora/src/store.rs:81-83` |
-| HOOT-011 | High | Open | Clustering, pacing, beats, and adapter artifacts do not share runtime-consumable contracts. | `holler_ml/pacing/clustering.py:338-342`; `holler-core/src/types/story.rs:111-135`; `src/main.rs:700-721` |
-| HOOT-012 | High | Open | Claude CLI execution lacks a pinned structured, isolated, deadline-bound contract. | `holler-synth/src/claude.rs:328-404` |
-| HOOT-013 | Medium | Open | SPEC and operator documentation disagree with actual crate names, models, dimensions, threading, and outputs. | `SPEC.md`; `README.md`; `docs/development.md` |
-| HOOT-014 | Medium | Open | The UI package has no automated test script. | `ui/package.json` |
+| HOOT-001 | Critical | Closed | The advertised full pipeline was incomplete and had no runtime-bundle handoff. | The versioned `holler_ml/hoot` DAG now covers analysis through validation and `holler-lora export-runtime`; manifests make every handoff explicit. |
+| HOOT-002 | Critical | Closed | Embedding blocked on a manual Colab exchange and had no pinned model/input manifest. | The exact MiniLM snapshot is byte-locked in the repository through Git LFS, verified by the model store, and exercised offline; no mutable fallback remains. |
+| HOOT-003 | Critical | Closed | Synthetic inputs were prompted toward the target literary register rather than the current drafter distribution. | Generation is now one-way neutral drafter input to original human target, with target identity and target-style instructions excluded from the generation prompt. |
+| HOOT-004 | Critical | Closed | Training messages did not match runtime revision messages. | Rust and Python now share `revision-contract-v1`; the same fixture verifies exact system/user/assistant envelopes across languages. |
+| HOOT-005 | Critical | Closed | Synthesis derived flanking context from sparse register membership order, not narrative order. | Extraction resolves context only through same-work narrative adjacency; model input intentionally contains only the focal synthetic paragraph. |
+| HOOT-006 | Critical | Closed | Synthesis could mark an example complete before writing it. | Pair and attempt records are written atomically before durable completion manifests; fault-injection tests cover interruption and resume. |
+| HOOT-007 | Critical | Closed | The primary path had no work-grouped validation/test split or durable split metadata. | Split manifests preserve work, author, and paragraph identity; clustering fits training rows only and assigns held-out rows without refitting. |
+| HOOT-008 | High | Closed | Mirror quality used only an upper whitespace bag-of-words threshold. | The quality gate now combines byte-preserving provenance, calibrated local semantic similarity, contamination and duplicate checks, anomaly/retention reporting, and positive train-derived stylometric movement. |
+| HOOT-009 | High | Closed | Shell training defaults conflicted with discovery and specification settings. | One strict config now pins Qwen 3.5 27B, rank 32, alpha 64, three epochs, learning rate `2e-4`, seed 42, and assistant-only loss. |
+| HOOT-010 | High | Closed | Paid training was non-idempotent and pipeline completion meant only job submission. | Dataset/config identities key the registry, `--resume` skips exact completed/submitted work, submission is explicitly reported as `submitted`, and validation/runtime export require terminal verified artifacts. |
+| HOOT-011 | High | Closed | Analysis and adapter artifacts did not share runtime-consumable contracts. | Clustering, pacing, beats, validation, and adapter manifests are verified and converted into five real runtime RON artifacts plus a manifest written last. |
+| HOOT-012 | High | Closed | Claude CLI execution lacked a structured, isolated, deadline-bound contract. | Synthesis uses a versioned structured response contract, bounded attempts and timeouts, provider-free validation, and atomic attempt records. |
+| HOOT-013 | Medium | Closed | Specification and operator documentation disagreed with actual implementation. | `SPEC.md`, root docs, the HOOT operator guide, and the generated HOOT wiki now describe the implemented commands, dimensions, models, contracts, and lifecycle states. |
+| HOOT-014 | Medium | Deferred | The UI package has no automated test script. | `npm --prefix ui run build` passes, but `ui/package.json` still exposes no unit/integration test command. This is outside the HOOT pipeline revision. |
 
-## Implementation record
+## Final verification
 
-Closing commits and verification evidence will be added as each phase lands. A finding remains open until its behavior is covered by a focused regression test and the full relevant suite passes.
+| Boundary | Result |
+|---|---|
+| Python | `.venv/bin/python -m pytest -q`: 290 passed, 1 opt-in test skipped, 5 expected small-fixture/platform warnings. |
+| Rust | `cargo test --workspace --all-targets`: pass, including common/core/corpus/synth/LoRA/provider-contract/validation/runtime-export suites. |
+| Rust static checks | `cargo fmt --all -- --check`, workspace `cargo check`, and workspace Clippy with warnings denied: pass. |
+| Python static checks | Ruff, `compileall`, and `git diff --check`: pass. |
+| Embedding boundary | Byte-lock verification and real `HF_HUB_OFFLINE=1` embedding smoke: pass with output shape `(2, 384)`. |
+| Operator surface | `hoot doctor` passes; `hoot plan` resolves the full DAG and reports only the intentionally absent corpus input. |
+| UI | TypeScript and Vite production build: pass. No UI test script exists. |
+| CI/config/docs | Workflow YAML parses, shell entrypoints pass `bash -n`, and all local Markdown links resolve. |
+| Acquisition boundary | All six protected paths retain their starting modes and SHA-256 values. |
+
+The baseline checkpoint is commit `6673c05de470726e824f64026e3a413df6c34c9a`, pushed to `origin/review/systematic-code-audit`. The implementation recorded above is the current worktree state after that checkpoint.
+
+## Residual limitations and deliberate boundaries
+
+- Corpus acquisition and its rights claims were deliberately preserved for a separate review, per owner instruction.
+- No paid Together training or live validation request was made. The provider boundary is covered with strict local mocks and preflight tests.
+- Training submission is resumable but not a long-running daemon: operators poll jobs to terminal completion before starting live validation.
+- The four-case semantic calibration fixture is a bootstrap operating point, not a statistically mature calibration dataset.
+- Retention reports expose zero-retention strata but do not impose one corpus-independent rejection percentage.
+- Validation's semantic comparison is a deterministic lexical proxy; it is reported alongside, not substituted for, blind preference and exact contract checks.
+- A returned adapter model identifier must already be callable; deployment lifecycle management is intentionally outside validation/export.
+- The embedded model is technically pinned and carries upstream Apache-2.0 metadata, but redistribution should still receive owner/legal review because the pinned upstream tree does not contain a standalone license file.
+- Mermaid sources and internal links were checked locally; no Mermaid renderer is installed in this workspace, so rendered-diagram visual QA remains a documentation follow-up.

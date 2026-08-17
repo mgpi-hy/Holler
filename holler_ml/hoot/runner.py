@@ -504,10 +504,31 @@ class HootRunner:
                 continue
             try:
                 record = StageRecord.load(path)
+                status = record.status
+                if status == "complete":
+                    try:
+                        current_inputs = self._input_digests(stage)
+                        current_code = stage_code_digest(stage, self.config.workspace.root)
+                        verified = reusable(
+                            record,
+                            current_inputs,
+                            self.config.digest,
+                            code_digest=current_code,
+                        )
+                    except (ManifestError, MissingPrerequisite, OSError):
+                        verified = False
+                    if not verified:
+                        status = "stale"
+                    elif stage == Stage.LORA_TRAIN:
+                        status = "trained" if "--wait" in record.command else "submitted"
+                    elif stage == Stage.VALIDATE:
+                        status = "validated"
+                    elif stage == Stage.RUNTIME_BUNDLE:
+                        status = "bundled"
                 stages.append(
                     {
                         "stage": stage.value,
-                        "status": record.status,
+                        "status": status,
                         "finished_at": record.finished_at,
                         "error": record.error,
                     }

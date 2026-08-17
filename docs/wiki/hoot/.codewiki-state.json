@@ -1,0 +1,17 @@
+{
+  "repo_name": "Holler",
+  "source_path": "/Users/mgpi/Holler",
+  "source_sha": "6673c05de470726e824f64026e3a413df6c34c9a+worktree",
+  "generated_at": "2026-08-17T21:05:55Z",
+  "generator": "hermes-agent code-wiki skill v0.1.0",
+  "modules_documented": [
+    "orchestration",
+    "corpus-provenance",
+    "analysis",
+    "synthetic-generation",
+    "training-data",
+    "provider-training",
+    "evaluation",
+    "runtime-handoff"
+  ]
+}

@@ -1,167 +1,130 @@
-"""Create, start, stop, and check v2 LoRA endpoints on Together AI.
+"""Retired V3 Together endpoint manager, now gated for safe compatibility."""
 
-Usage:
-    python scripts/manage_endpoints_v2.py create   # Create all 5 endpoints (stopped, with auto-shutdown)
-    python scripts/manage_endpoints_v2.py start     # Start all endpoints, wait until ready
-    python scripts/manage_endpoints_v2.py stop      # Stop all endpoints
-    python scripts/manage_endpoints_v2.py status    # Show current state
-    python scripts/manage_endpoints_v2.py delete    # Delete all endpoints
-"""
+from __future__ import annotations
 
+import argparse
 import json
 import os
-import sys
 import time
 from pathlib import Path
 
-try:
-    import together
-except ImportError:
-    sys.exit("Run: .venv/bin/pip install together")
-
-API_KEY = os.environ.get("TOGETHER_API_KEY")
-ADAPTERS_PATH = Path("training_data_v3/adapters_v3.json")
-ENDPOINTS_PATH = Path("training_data_v3/endpoints_v3.json")
-INACTIVE_TIMEOUT = 120  # auto-stop after 2 min idle
+ROOT = Path(__file__).resolve().parent.parent
+ADAPTERS_PATH = ROOT / "training_data_v3/adapters_v3.json"
+ENDPOINTS_PATH = ROOT / "training_data_v3/endpoints_v3.json"
+INACTIVE_TIMEOUT = 120
 HARDWARE = "2x_nvidia_h100_80gb_sxm"
 
-client = together.Together(api_key=API_KEY)
+MIGRATION = """\
+manage_endpoints_v3.py is a retired compatibility entry point.
+
+HOOT now verifies training and exports a runtime handoff bundle:
+
+  python -m holler_ml.hoot run --config hoot.example.toml --through runtime-bundle
+
+There is intentionally no automatic endpoint-deployment replacement. Choose a
+serving environment only after validating the runtime bundle and its manifest.
+This command performs no network or endpoint action by default.
+
+Historical Together endpoint operations remain available only as:
+
+  python scripts/manage_endpoints_v3.py --legacy-execute --acknowledge-endpoint-mutation <create|start|stop|status|delete>
+
+Even status is gated so an ordinary invocation never contacts the provider.
+"""
 
 
-def load_adapters():
-    with open(ADAPTERS_PATH) as f:
-        return json.load(f)
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("action", nargs="?", choices=("create", "start", "stop", "status", "delete"))
+    parser.add_argument("--legacy-execute", action="store_true")
+    parser.add_argument("--acknowledge-endpoint-mutation", action="store_true")
+    return parser
 
 
-def load_endpoints():
-    if ENDPOINTS_PATH.exists():
-        with open(ENDPOINTS_PATH) as f:
-            return json.load(f)
-    return {}
+def _load(path: Path, default: object | None = None):
+    if not path.exists() and default is not None:
+        return default
+    return json.loads(path.read_text())
 
 
-def save_endpoints(endpoints):
-    with open(ENDPOINTS_PATH, "w") as f:
-        json.dump(endpoints, f, indent=2)
+def _save_endpoints(endpoints: dict) -> None:
+    ENDPOINTS_PATH.parent.mkdir(parents=True, exist_ok=True)
+    ENDPOINTS_PATH.write_text(json.dumps(endpoints, indent=2) + "\n")
 
 
-def cmd_create():
-    adapters = load_adapters()
-    endpoints = load_endpoints()
+def _legacy_execute(action: str) -> int:
+    try:
+        import together
+    except ImportError:
+        print("Legacy mode requires the 'together' package.")
+        return 1
 
-    for a in adapters["adapters"]:
-        reg = a["register"]
-        model_id = a.get("adapter_model_id")
-        if not model_id:
-            print(f"[skip] {reg}: no adapter_model_id (training not complete?)")
-            continue
-        if reg in endpoints:
-            print(f"[skip] {reg}: endpoint already exists ({endpoints[reg]['id']})")
-            continue
-
-        print(f"Creating endpoint for {reg} ({model_id})...")
-        try:
-            ep = client.endpoints.create(
+    client = together.Together(api_key=os.environ.get("TOGETHER_API_KEY"))
+    endpoints = _load(ENDPOINTS_PATH, {})
+    if action == "create":
+        adapters = _load(ADAPTERS_PATH)
+        for adapter in adapters["adapters"]:
+            register = adapter["register"]
+            model_id = adapter.get("adapter_model_id")
+            if not model_id or register in endpoints:
+                print(f"[skip] {register}: missing adapter or existing endpoint")
+                continue
+            endpoint = client.endpoints.create(
                 model=model_id,
                 hardware=HARDWARE,
                 autoscaling={"min_replicas": 1, "max_replicas": 1},
-                display_name=f"holler-v2-{reg}",
+                display_name=f"holler-v3-{register}",
                 inactive_timeout=INACTIVE_TIMEOUT,
             )
-            endpoints[reg] = {"id": ep.id, "model": model_id, "name": ep.name}
-            save_endpoints(endpoints)
-            print(f"  id: {ep.id}, name: {ep.name}")
-        except Exception as e:
-            print(f"  failed: {e}")
-
-    print(f"\nEndpoints saved to {ENDPOINTS_PATH}")
-
-
-def cmd_start():
-    endpoints = load_endpoints()
-    if not endpoints:
-        sys.exit("No endpoints found. Run 'create' first.")
-
-    for reg, ep in endpoints.items():
-        print(f"Starting {reg}...")
-        try:
-            client.endpoints.update(endpoint_id=ep["id"], state="STARTED")
-        except Exception as e:
-            print(f"  failed to start {reg}: {e}")
-
-    print("\nWaiting for all endpoints to be ready...")
-    while True:
-        states = {}
-        for reg, ep in endpoints.items():
-            info = client.endpoints.retrieve(ep["id"])
-            states[reg] = info.state
-        print(f"  {states}")
-        if all(s == "STARTED" for s in states.values()):
-            break
-        if any(s in ("FAILED", "DELETED") for s in states.values()):
-            print("ERROR: some endpoints failed to start")
-            break
-        time.sleep(10)
-
-    print("All endpoints ready.")
-
-
-def cmd_stop():
-    endpoints = load_endpoints()
-    for reg, ep in endpoints.items():
-        print(f"Stopping {reg}...")
-        try:
-            client.endpoints.update(endpoint_id=ep["id"], state="STOPPED")
-            print("  stopped")
-        except Exception as e:
-            print(f"  failed: {e}")
+            endpoints[register] = {
+                "id": endpoint.id,
+                "model": model_id,
+                "name": endpoint.name,
+            }
+            _save_endpoints(endpoints)
+        return 0
+    if action == "start":
+        for endpoint in endpoints.values():
+            client.endpoints.update(endpoint_id=endpoint["id"], state="STARTED")
+        while endpoints:
+            states = {
+                register: client.endpoints.retrieve(endpoint["id"]).state
+                for register, endpoint in endpoints.items()
+            }
+            print(states)
+            if all(state == "STARTED" for state in states.values()):
+                return 0
+            if any(state in ("FAILED", "DELETED") for state in states.values()):
+                return 1
+            time.sleep(10)
+        return 0
+    if action == "stop":
+        for endpoint in endpoints.values():
+            client.endpoints.update(endpoint_id=endpoint["id"], state="STOPPED")
+        return 0
+    if action == "status":
+        for register, endpoint in endpoints.items():
+            print(register, client.endpoints.retrieve(endpoint["id"]).state, endpoint["id"])
+        return 0
+    for register, endpoint in list(endpoints.items()):
+        client.endpoints.delete(endpoint["id"])
+        del endpoints[register]
+        _save_endpoints(endpoints)
+    return 0
 
 
-def cmd_status():
-    endpoints = load_endpoints()
-    if not endpoints:
-        print("No endpoints configured.")
-        return
-
-    print(f"{'Register':<14} {'State':<12} {'Endpoint ID'}")
-    print("-" * 60)
-    for reg, ep in endpoints.items():
-        try:
-            info = client.endpoints.retrieve(ep["id"])
-            print(f"{reg:<14} {info.state:<12} {ep['id']}")
-        except Exception as e:
-            print(f"{reg:<14} ERROR: {e}")
-
-
-def cmd_delete():
-    endpoints = load_endpoints()
-    for reg, ep in list(endpoints.items()):
-        print(f"Deleting {reg}...")
-        try:
-            client.endpoints.delete(ep["id"])
-            del endpoints[reg]
-            save_endpoints(endpoints)
-            print("  deleted")
-        except Exception as e:
-            print(f"  failed: {e}")
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    if not args.legacy_execute:
+        print(MIGRATION)
+        return 0
+    if not args.acknowledge_endpoint_mutation:
+        _parser().error("--legacy-execute requires --acknowledge-endpoint-mutation")
+    if args.action is None:
+        _parser().error("--legacy-execute requires an endpoint action")
+    print("WARNING: invoking retired provider endpoint behavior.")
+    return _legacy_execute(args.action)
 
 
 if __name__ == "__main__":
-    if len(sys.argv) < 2:
-        print(__doc__)
-        sys.exit(1)
-
-    cmd = sys.argv[1]
-    cmds = {
-        "create": cmd_create,
-        "start": cmd_start,
-        "stop": cmd_stop,
-        "status": cmd_status,
-        "delete": cmd_delete,
-    }
-    if cmd not in cmds:
-        print(f"Unknown command: {cmd}")
-        print(f"Available: {', '.join(cmds)}")
-        sys.exit(1)
-
-    cmds[cmd]()
+    raise SystemExit(main())

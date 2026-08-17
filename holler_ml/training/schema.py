@@ -145,6 +145,28 @@ _RUN_GENERATION_KEYS = {
     "max_items",
     "max_failures",
 }
+_QUALITY_MANIFEST_KEYS = {
+    "schema_version",
+    "quality_contract_version",
+    "quality_config_sha256",
+    "quality_code_sha256",
+    "calibration_sha256",
+    "near_contamination_threshold",
+    "generation_manifest_sha256",
+    "split_manifest_sha256",
+    "pair_count",
+    "pairs",
+    "retention",
+}
+_REVIEW_MANIFEST_KEYS = {
+    "schema_version",
+    "review_contract_version",
+    "quality_manifest_sha256",
+    "review_source_sha256",
+    "review_code_sha256",
+    "pair_count",
+    "pairs",
+}
 
 
 class SchemaError(ValueError):
@@ -816,6 +838,57 @@ def _state_manifest_matches(value: Any, documents: list[PairDocument], label: st
         raise SchemaError(f"{label} does not match current canonical pair bytes/dispositions")
 
 
+def _validate_quality_manifest(value: Any) -> dict[str, Any]:
+    manifest = _object(value, _QUALITY_MANIFEST_KEYS, "quality manifest")
+    if manifest["schema_version"] != 1:
+        raise SchemaError("unsupported quality manifest.schema_version")
+    if manifest["quality_contract_version"] != "mirror-quality-v1":
+        raise SchemaError("unsupported quality manifest contract")
+    for key in (
+        "quality_config_sha256",
+        "quality_code_sha256",
+        "calibration_sha256",
+        "generation_manifest_sha256",
+        "split_manifest_sha256",
+    ):
+        _sha256(manifest[key], f"quality manifest.{key}")
+    threshold = _optional_number(
+        manifest["near_contamination_threshold"],
+        "quality manifest.near_contamination_threshold",
+    )
+    if threshold is None or not 0 < threshold <= 1:
+        raise SchemaError("quality manifest.near_contamination_threshold must be in (0, 1]")
+    _nonnegative_int(manifest["pair_count"], "quality manifest.pair_count")
+    if not isinstance(manifest["pairs"], list):
+        raise SchemaError("quality manifest.pairs must be an array")
+    if not isinstance(manifest["retention"], dict):
+        raise SchemaError("quality manifest.retention must be an object")
+    return manifest
+
+
+def _validate_review_manifest(value: Any) -> dict[str, Any]:
+    manifest = _object(value, _REVIEW_MANIFEST_KEYS, "review manifest")
+    if manifest["schema_version"] != 1:
+        raise SchemaError("unsupported review manifest.schema_version")
+    if manifest["review_contract_version"] != "mirror-review-v1":
+        raise SchemaError("unsupported review manifest contract")
+    for key in ("quality_manifest_sha256", "review_source_sha256", "review_code_sha256"):
+        _sha256(manifest[key], f"review manifest.{key}")
+    _nonnegative_int(manifest["pair_count"], "review manifest.pair_count")
+    if not isinstance(manifest["pairs"], list):
+        raise SchemaError("review manifest.pairs must be an array")
+    return manifest
+
+
+def load_quality_manifest(run_dir: str | Path) -> tuple[Path, dict[str, Any]]:
+    path = Path(run_dir).resolve(strict=False) / "mirrors" / "quality-manifest.json"
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+        raise SchemaError(f"cannot parse quality manifest {path}: {exc}") from exc
+    return path, _validate_quality_manifest(value)
+
+
 def verify_pair_state_manifest(
     run_dir: str | Path,
     documents: list[PairDocument],
@@ -825,11 +898,7 @@ def verify_pair_state_manifest(
     """Authorize current mutable state through quality or its review successor."""
 
     run = Path(run_dir).resolve(strict=False)
-    quality_path = run / "mirrors" / "quality-manifest.json"
-    try:
-        quality = json.loads(quality_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeError, json.JSONDecodeError) as exc:
-        raise SchemaError(f"cannot parse quality manifest {quality_path}: {exc}") from exc
+    quality_path, quality = load_quality_manifest(run)
     generation_path = run / "mirrors" / "generation-manifest.json"
     split_path = discover_split_manifest(run, split_manifest)
     if quality.get("generation_manifest_sha256") != sha256_file(generation_path):
@@ -844,7 +913,7 @@ def verify_pair_state_manifest(
         if not review_path.is_file():
             raise quality_error
         try:
-            review = json.loads(review_path.read_text(encoding="utf-8"))
+            review = _validate_review_manifest(json.loads(review_path.read_text(encoding="utf-8")))
         except (OSError, UnicodeError, json.JSONDecodeError) as exc:
             raise SchemaError(f"cannot parse review manifest {review_path}: {exc}") from exc
         if review.get("quality_manifest_sha256") != sha256_file(quality_path):
@@ -862,6 +931,7 @@ def write_quality_manifest(
     split_manifest: str | Path,
     verified_generation_sha256: str,
     calibration_sha256: str,
+    near_contamination_threshold: float,
     retention: dict[str, Any],
 ) -> Path:
     run = Path(run_dir).resolve(strict=False)
@@ -875,6 +945,7 @@ def write_quality_manifest(
         "quality_config_sha256": quality_config_sha256,
         "quality_code_sha256": quality_code_sha256,
         "calibration_sha256": calibration_sha256,
+        "near_contamination_threshold": near_contamination_threshold,
         "generation_manifest_sha256": sha256_file(generation_path),
         "split_manifest_sha256": sha256_file(split_manifest),
         "pair_count": len(documents),

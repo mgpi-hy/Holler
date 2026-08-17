@@ -38,6 +38,33 @@ enum Commands {
         #[arg(long, default_value = "calibration.json")]
         output: PathBuf,
     },
+
+    /// Evaluate trained mirror adapters against the frozen held-out test split.
+    Mirrors {
+        /// HOOT run directory containing datasets/manifest.json and adapters.ron.
+        #[arg(long)]
+        run: PathBuf,
+
+        /// Explicitly authorize live, potentially paid Together inference.
+        #[arg(long)]
+        live: bool,
+
+        /// Maximum total held-out examples to evaluate (1-50).
+        #[arg(long, default_value_t = 20)]
+        sample_cap: usize,
+
+        /// Per-request timeout in seconds (1-600).
+        #[arg(long, default_value_t = 120)]
+        timeout_seconds: u64,
+
+        /// Maximum generated tokens per response (1-2048).
+        #[arg(long, default_value_t = 512)]
+        max_tokens: u32,
+
+        /// Run the existing Python detectors as non-gating diagnostics.
+        #[arg(long)]
+        detectors: bool,
+    },
 }
 
 #[tokio::main]
@@ -142,6 +169,68 @@ async fn main() {
             );
             eprintln!();
             eprintln!("Output would be written to: {}", output.display());
+        }
+
+        Commands::Mirrors {
+            run,
+            live,
+            sample_cap,
+            timeout_seconds,
+            max_tokens,
+            detectors,
+        } => {
+            if !live {
+                eprintln!(
+                    "Mirror validation requires explicit --live authorization for Together inference"
+                );
+                std::process::exit(2);
+            }
+
+            let timeout = std::time::Duration::from_secs(timeout_seconds);
+            let config = holler_validate::mirrors::MirrorValidationConfig {
+                sample_cap,
+                timeout,
+                max_tokens,
+                ..Default::default()
+            };
+            config.validate().unwrap_or_else(|error| {
+                eprintln!("Mirror validation failed: {error}");
+                std::process::exit(2);
+            });
+            let inference = holler_validate::mirrors::TogetherInference::from_env(timeout)
+                .unwrap_or_else(|error| {
+                    eprintln!("Mirror validation failed: {error}");
+                    std::process::exit(1);
+                });
+            let detector = detectors.then(holler_validate::mirrors::PythonDetectorBackend::new);
+            let report = holler_validate::mirrors::evaluate_mirrors(
+                &run,
+                &inference,
+                detector
+                    .as_ref()
+                    .map(|backend| backend as &dyn holler_validate::mirrors::DetectorBackend),
+                &config,
+            )
+            .await
+            .unwrap_or_else(|error| {
+                eprintln!("Mirror validation failed: {error}");
+                std::process::exit(1);
+            });
+
+            let report_path = run.join("validation/report.json");
+            println!(
+                "Mirror validation {}: {} held-out samples; report saved to {}",
+                if report.status.is_passed() {
+                    "passed"
+                } else {
+                    "failed"
+                },
+                report.samples_evaluated,
+                report_path.display(),
+            );
+            if !report.status.is_passed() {
+                std::process::exit(1);
+            }
         }
     }
 }

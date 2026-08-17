@@ -1,5 +1,13 @@
 # Debugging and recovery
 
+## HOOT state
+
+Use `python -m holler_ml.hoot plan --config hoot.toml` before execution and
+`python -m holler_ml.hoot verify --run <run-dir>` after a failure. A `blocked`
+stage names a missing prerequisite; `stale` means a config/code/input/output
+fingerprint no longer matches. Do not repair state by editing manifests. See
+[`hoot.md`](hoot.md) for lock, resume, paid-boundary, and recovery behavior.
+
 ## Establish state first
 
 ```bash

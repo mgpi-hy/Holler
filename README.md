@@ -2,6 +2,11 @@
 
 AI fiction production pipeline. Generates finished short stories from a one-line premise through a multi-stage process: outlining, drafting, revision, and blind review. This README is for developers running HOLLER locally; basic Rust and CLI familiarity is assumed.
 
+The corpus-to-adapter pre-pipeline is **HOOT**. Its supported, resumable
+operator workflow and synthetic mirrored-data contract are documented in
+[`docs/hoot.md`](docs/hoot.md). HOOT is separate from the story-writing CLI
+described below.
+
 ## Why this exists
 
 Single-shot LLM generation produces short stories that are structurally weak and voice-inconsistent. Asking one model to handle outlining, drafting, sentence-level voice, and revision in a single 5,000-word prompt is asking too much of any current model. HOLLER treats fiction generation as a production problem instead of a single prompt.

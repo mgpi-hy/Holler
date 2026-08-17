@@ -899,6 +899,7 @@ def run_pipeline(
         feature_names,
         train_ids,
         output_path=output_dir / "register_profiles.ron",
+        json_output_path=output_dir / "register_profiles.json",
     )
     assigned_by_register: dict[str, list[str]] = {
         register["id"]: [] for register in register_map.get("registers", [])
@@ -1044,6 +1045,7 @@ def run_pipeline(
         "variance_bounds.json",
         "pipeline_params.json",
         "registers.json",
+        "register_profiles.json",
         "register_profiles.ron",
         "fit_state.json",
         "coverage_report.json",

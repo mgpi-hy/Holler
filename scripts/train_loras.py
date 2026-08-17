@@ -1,67 +1,91 @@
-"""Upload training files and submit LoRA fine-tune jobs to Together AI."""
+"""Safe compatibility entry point for the original LoRA submission script."""
 
+from __future__ import annotations
+
+import argparse
 import json
 import os
+import subprocess
 from pathlib import Path
 
-import together
-
-API_KEY = os.environ.get("TOGETHER_API_KEY")
-TRAINING_DIR = Path("test_corpus/training_data")
-REGISTRY_PATH = Path("test_corpus/adapters.json")
+ROOT = Path(__file__).resolve().parent.parent
+TRAINING_DIR = ROOT / "test_corpus/training_data"
+REGISTRY_PATH = ROOT / "test_corpus/adapters.json"
 BASE_MODEL = "Qwen/Qwen3.5-27B"
-REGISTERS = ["spare", "clausal", "concrete", "fluid"]
+REGISTERS = ("spare", "clausal", "concrete", "fluid")
 
-client = together.Together(api_key=API_KEY)
+MIGRATION = """\
+train_loras.py is a retired compatibility entry point.
 
-# Load or init registry
-if REGISTRY_PATH.exists():
-    with open(REGISTRY_PATH) as f:
-        registry = json.load(f)
-else:
-    registry = {"adapters": []}
+Canonical HOOT training consumes a verified dataset manifest. Dry-run the
+current trainer (it verifies bytes and performs no provider work) with:
+
+  cargo run --release -p holler-lora -- train --manifest <run-dir>/datasets/<register>/manifest.json --registry <run-dir>/adapters.ron
+
+Submit all verified datasets through the orchestrator only after review:
+
+  python -m holler_ml.hoot train --run <run-dir> --submit
+
+This wrapper can delegate one verified manifest with --manifest. It will not
+upload or submit unless --submit and --acknowledge-paid-provider-actions are
+both present.
+"""
 
 
-def find_adapter(reg_name):
-    for a in registry["adapters"]:
-        if a["register"] == reg_name:
-            return a
-    return None
+def _parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--manifest", type=Path)
+    parser.add_argument("--registry", type=Path, default=Path("adapters.ron"))
+    parser.add_argument("--submit", action="store_true")
+    parser.add_argument("--legacy-execute", action="store_true")
+    parser.add_argument("--acknowledge-paid-provider-actions", action="store_true")
+    return parser
 
 
-# Delete existing spare file if one exists from earlier test
-existing_file_id = None
-for a in registry["adapters"]:
-    if a["register"] == "spare" and a.get("file_id"):
-        existing_file_id = a["file_id"]
+def _delegate(manifest: Path, registry: Path, submit: bool) -> int:
+    command = [
+        "cargo",
+        "run",
+        "--release",
+        "-p",
+        "holler-lora",
+        "--",
+        "train",
+        "--manifest",
+        str(manifest),
+        "--registry",
+        str(registry),
+    ]
+    if submit:
+        command.append("--submit")
+    return subprocess.run(command, cwd=ROOT, check=False).returncode
 
-for reg in REGISTERS:
-    jsonl_path = TRAINING_DIR / f"{reg}.jsonl"
-    if not jsonl_path.exists():
-        print(f"[skip] {reg}: no jsonl file")
-        continue
 
-    existing = find_adapter(reg)
-    if existing and existing.get("job_id"):
-        print(f"[skip] {reg}: job already submitted ({existing['job_id']})")
-        continue
-
-    # Upload
-    print(f"\n=== {reg} ===")
-    print(f"Uploading {jsonl_path}...")
+def _legacy_execute() -> int:
     try:
-        upload = client.files.upload(file=str(jsonl_path), check=False)
-        file_id = upload.id
-        print(f"  file_id: {file_id}")
-    except Exception as e:
-        print(f"  upload failed: {e}")
-        continue
+        import together
+    except ImportError:
+        print("Legacy mode requires the 'together' package.")
+        return 1
 
-    # Submit fine-tune job
-    print("Submitting fine-tune job...")
-    try:
-        resp = client.fine_tuning.create(
-            training_file=file_id,
+    client = together.Together(api_key=os.environ.get("TOGETHER_API_KEY"))
+    if REGISTRY_PATH.exists():
+        registry = json.loads(REGISTRY_PATH.read_text())
+    else:
+        registry = {"adapters": []}
+
+    for register in REGISTERS:
+        path = TRAINING_DIR / f"{register}.jsonl"
+        existing = next(
+            (item for item in registry["adapters"] if item["register"] == register),
+            None,
+        )
+        if not path.exists() or (existing and existing.get("job_id")):
+            print(f"[skip] {register}: missing data or existing job")
+            continue
+        upload = client.files.upload(file=str(path), check=False)
+        response = client.fine_tuning.create(
+            training_file=upload.id,
             model=BASE_MODEL,
             n_epochs=3,
             learning_rate=2e-5,
@@ -69,33 +93,46 @@ for reg in REGISTERS:
             lora_r=16,
             lora_alpha=32,
             lora_dropout=0.0,
-            suffix=reg,
+            suffix=register,
         )
-        job_id = resp.id
-        status = resp.status
-        print(f"  job_id: {job_id}")
-        print(f"  status: {status}")
-    except Exception as e:
-        print(f"  fine-tune creation failed: {e}")
-        continue
+        registry["adapters"] = [
+            item for item in registry["adapters"] if item["register"] != register
+        ]
+        registry["adapters"].append(
+            {
+                "register": register,
+                "file_id": upload.id,
+                "job_id": response.id,
+                "base_model": BASE_MODEL,
+                "status": str(response.status),
+                "adapter_model_id": None,
+            }
+        )
+        REGISTRY_PATH.parent.mkdir(parents=True, exist_ok=True)
+        REGISTRY_PATH.write_text(json.dumps(registry, indent=2) + "\n")
+    return 0
 
-    # Record in registry
-    entry = {
-        "register": reg,
-        "file_id": file_id,
-        "job_id": job_id,
-        "base_model": BASE_MODEL,
-        "status": str(status),
-        "adapter_model_id": None,
-    }
-    if existing:
-        registry["adapters"] = [a for a in registry["adapters"] if a["register"] != reg]
-    registry["adapters"].append(entry)
-    with open(REGISTRY_PATH, "w") as f:
-        json.dump(registry, f, indent=2)
-    print("  saved to registry")
 
-print("\n=== All jobs submitted ===")
-print(f"Registry: {REGISTRY_PATH}")
-print("\nPoll status with:")
-print("  python scripts/poll_training.py")
+def main(argv: list[str] | None = None) -> int:
+    args = _parser().parse_args(argv)
+    if args.submit and not args.acknowledge_paid_provider_actions:
+        _parser().error("--submit requires --acknowledge-paid-provider-actions")
+    if args.legacy_execute and not args.acknowledge_paid_provider_actions:
+        _parser().error(
+            "--legacy-execute requires --acknowledge-paid-provider-actions"
+        )
+    if args.legacy_execute and args.manifest:
+        _parser().error("--legacy-execute cannot be combined with --manifest")
+    if args.legacy_execute:
+        print("WARNING: invoking retired direct-upload behavior; charges may apply.")
+        return _legacy_execute()
+    if args.manifest:
+        return _delegate(args.manifest, args.registry, args.submit)
+    if args.submit:
+        _parser().error("--submit requires --manifest")
+    print(MIGRATION)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

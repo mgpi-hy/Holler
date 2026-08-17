@@ -9,6 +9,7 @@ from collections import defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+from holler_ml.training.quality import QualityError, contamination_reasons
 from holler_ml.training.revision_contract import (
     REVISION_CONTRACT_VERSION,
     training_messages_with_description,
@@ -20,6 +21,7 @@ from holler_ml.training.schema import (
     canonical_json_bytes,
     discover_split_manifest,
     load_pair_documents,
+    load_quality_manifest,
     load_split_assignments,
     sha256_bytes,
     sha256_file,
@@ -143,10 +145,17 @@ def assemble_run(
     state_manifest_path, _state_manifest = verify_pair_state_manifest(
         run, documents, split_manifest=split_manifest
     )
+    _quality_manifest_path, quality_manifest = load_quality_manifest(run)
     split_path = discover_split_manifest(run, split_manifest)
     validate_split_manifest_provenance(run, split_path)
     assignments = load_split_assignments(split_path)
     validate_split_integrity(documents, assignments)
+    try:
+        corpus_reasons = contamination_reasons(
+            documents, quality_manifest["near_contamination_threshold"]
+        )
+    except QualityError as exc:
+        raise CompilerError(f"dataset contamination check failed: {exc}") from exc
 
     unresolved = [
         document.pair_id
@@ -172,6 +181,10 @@ def assemble_run(
             raise CompilerError(f"inconsistent metadata for register {register_id}")
         if record["disposition"] != "accepted":
             continue
+        if reasons := corpus_reasons.get(document.pair_id):
+            raise CompilerError(
+                f"accepted pair {document.pair_id} violates duplicate gates: " + ", ".join(reasons)
+            )
         if not record["quality"]["passed"]:
             raise CompilerError(
                 f"accepted pair {document.pair_id} has not passed deterministic quality gates"
@@ -179,6 +192,16 @@ def assemble_run(
         if record["quality"]["reasons"] or record["quality"]["calibration_sha256"] is None:
             raise CompilerError(
                 f"accepted pair {document.pair_id} has inconsistent quality provenance"
+            )
+        stylometric_delta = record["quality"]["stylometric_delta"]
+        if stylometric_delta is None or stylometric_delta <= 0:
+            raise CompilerError(
+                f"accepted pair {document.pair_id} lacks a positive train-derived "
+                "register-profile delta"
+            )
+        if record["quality"]["calibration_sha256"] != quality_manifest["calibration_sha256"]:
+            raise CompilerError(
+                f"accepted pair {document.pair_id} calibration disagrees with quality manifest"
             )
         if record["reviews"] and not record["reviews"][-1]["accepted"]:
             raise CompilerError(

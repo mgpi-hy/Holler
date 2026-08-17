@@ -22,9 +22,15 @@ The Node service is an adapter over project artifacts and the Rust CLI. It is no
 - `holler-common`: shared identifiers, corpus/register types, and RON formatting.
 - `holler-core`: pipeline stages, orchestration, persistence, model routing, retries, drafting, revision, review, and export.
 - `holler-corpus`: corpus ingestion, paragraph chunking, persistence, and JSON export.
-- `holler-synth`: register-conditioned synthetic training-data generation with resumable progress.
-- `holler-lora`: Together AI file, training, endpoint, and registry operations.
-- `holler-validate`: detection orchestration and validation reports. Parameter calibration is explicitly unavailable until generation is integrated.
+- `holler-synth`: two-stage neutral mirror generation with atomic canonical pair records.
+- `holler-lora`: verified Together file/training lifecycle and runtime-bundle export.
+- `holler-validate`: frozen held-out base-versus-adapter evaluation and optional detector diagnostics.
+
+HOOT's supported corpus-to-runtime graph, manifests, paid boundaries, and
+recovery rules are documented in [`hoot.md`](hoot.md). Its training path uses a
+work-grouped split before fitting, calibrated mirror quality/review state,
+assistant-only SFT loss, frozen held-out evaluation, and a validated runtime
+bundle.
 
 ## Python package
 
@@ -32,6 +38,8 @@ The Node service is an adapter over project artifacts and the Rust CLI. It is no
 - `clustering`: semantic/stylometric register discovery.
 - `pacing`: work-level pacing curves and clustering.
 - `beats`: beat extraction and templates.
+- `training`: grouped splits, mirror quality/review, and deterministic dataset assembly.
+- `hoot`: content-addressed orchestration and lifecycle status.
 - `detection`: Pangram/GPTZero aggregation.
 
 `holler_ml` tests are the supported pytest collection root. Files under `scripts/` are operational programs, not unit tests.

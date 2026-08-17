@@ -5,6 +5,8 @@ use std::path::Path;
 use holler_common::ron_config::holler_pretty_config;
 use serde::{Deserialize, Serialize};
 
+use crate::types::{FineTuneJob, TrainingConfig};
+
 // --- Error ---
 
 #[derive(Debug)]
@@ -30,6 +32,30 @@ impl From<std::io::Error> for StoreError {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DuplicateSubmission {
+    pub job_id: String,
+    pub status: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SubmissionDecision {
+    Submit,
+    SkipExact { job_id: String, status: String },
+}
+
+impl fmt::Display for DuplicateSubmission {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "duplicate dataset+config submission already exists as job {} ({})",
+            self.job_id, self.status
+        )
+    }
+}
+
+impl std::error::Error for DuplicateSubmission {}
+
 // --- Types ---
 
 /// A single trained LoRA adapter with its Together AI artifact IDs.
@@ -45,7 +71,30 @@ pub struct TrainedAdapter {
     pub lora_alpha: u32,
     pub epochs: u32,
     pub training_file_id: String,
+    #[serde(default)]
+    pub validation_file_id: String,
+    /// Exact SHA-256 of the immutable Task 15 per-register sidecar.
+    #[serde(default)]
+    pub dataset_sha256: String,
+    #[serde(default)]
+    pub dataset_manifest_path: String,
+    /// SHA-256 of the canonical serialized `training_config`.
+    #[serde(default)]
+    pub config_sha256: String,
+    #[serde(default)]
+    pub provider_api_version: String,
+    #[serde(default)]
+    pub training_config: Option<TrainingConfig>,
+    /// Stable local lifecycle: submitted/running/completed/failed/cancelled.
     pub status: String,
+    #[serde(default)]
+    pub provider_status: String,
+    #[serde(default)]
+    pub provider_diagnostics: Vec<String>,
+    #[serde(default)]
+    pub submitted_at: Option<String>,
+    #[serde(default)]
+    pub updated_at: Option<String>,
 }
 
 /// Flat registry of all trained adapters, persisted as a RON file.
@@ -83,6 +132,63 @@ impl AdapterRegistry {
         self.adapters.push(adapter);
     }
 
+    /// A training submission is identified by immutable dataset and config bytes.
+    pub fn find_submission(
+        &self,
+        dataset_sha256: &str,
+        config_sha256: &str,
+    ) -> Option<&TrainedAdapter> {
+        self.adapters.iter().rev().find(|adapter| {
+            adapter.dataset_sha256 == dataset_sha256
+                && adapter.config_sha256 == config_sha256
+                && !dataset_sha256.is_empty()
+                && !config_sha256.is_empty()
+        })
+    }
+
+    pub fn ensure_submission_allowed(
+        &self,
+        dataset_sha256: &str,
+        config_sha256: &str,
+        force_resubmit: bool,
+    ) -> Result<(), DuplicateSubmission> {
+        if force_resubmit {
+            return Ok(());
+        }
+        if let Some(existing) = self.find_submission(dataset_sha256, config_sha256) {
+            return Err(DuplicateSubmission {
+                job_id: existing.job_id.clone(),
+                status: existing.status.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Resolve an exact duplicate without weakening the default refusal.
+    /// `resume` skips only exact content/config keys; `force_resubmit` always submits.
+    pub fn submission_decision(
+        &self,
+        dataset_sha256: &str,
+        config_sha256: &str,
+        resume: bool,
+        force_resubmit: bool,
+    ) -> Result<SubmissionDecision, DuplicateSubmission> {
+        if force_resubmit {
+            return Ok(SubmissionDecision::Submit);
+        }
+        match self.find_submission(dataset_sha256, config_sha256) {
+            Some(existing) if resume => Ok(SubmissionDecision::SkipExact {
+                job_id: existing.job_id.clone(),
+                status: existing.status.clone(),
+            }),
+            Some(existing) => Err(DuplicateSubmission {
+                job_id: existing.job_id.clone(),
+                status: existing.status.clone(),
+            }),
+            None => Ok(SubmissionDecision::Submit),
+        }
+    }
+
     /// Update the status and adapter_model_id of an existing entry by job_id.
     /// Returns true if an entry was found and updated.
     pub fn update_job_status(
@@ -101,6 +207,25 @@ impl AdapterRegistry {
             }
         }
         false
+    }
+
+    /// Persist the provider state, normalized lifecycle, output, and diagnostics.
+    pub fn update_from_job(&mut self, job: &FineTuneJob) -> bool {
+        let Some(adapter) = self
+            .adapters
+            .iter_mut()
+            .find(|adapter| adapter.job_id == job.id)
+        else {
+            return false;
+        };
+        adapter.status = job.lifecycle_status().to_string();
+        adapter.provider_status = job.status.clone();
+        adapter.provider_diagnostics = job.diagnostics();
+        adapter.updated_at = job.updated_at.clone();
+        if let Some(model_id) = job.adapter_id() {
+            adapter.adapter_model_id = model_id.to_string();
+        }
+        true
     }
 
     /// Look up the most recent adapter for a given register name.
@@ -134,7 +259,17 @@ mod tests {
             lora_alpha: 64,
             epochs: 3,
             training_file_id: "file-abc".to_string(),
+            validation_file_id: "file-validation".to_string(),
+            dataset_sha256: "dataset-digest".to_string(),
+            dataset_manifest_path: "datasets/formal/manifest.json".to_string(),
+            config_sha256: format!("config-{job_id}"),
+            provider_api_version: "together-v1-test".to_string(),
+            training_config: None,
             status: status.to_string(),
+            provider_status: status.to_string(),
+            provider_diagnostics: Vec::new(),
+            submitted_at: None,
+            updated_at: None,
         }
     }
 
@@ -206,5 +341,81 @@ mod tests {
 
         let not_found = registry.update_job_status("ft-999", "completed", None);
         assert!(!not_found);
+    }
+
+    #[test]
+    fn duplicate_key_matches_dataset_and_config_together() {
+        let mut registry = AdapterRegistry::default();
+        registry.add(make_adapter("formal", "ft-001", "submitted"));
+        let config = registry.adapters[0].config_sha256.clone();
+        assert!(
+            registry
+                .find_submission("dataset-digest", &config)
+                .is_some()
+        );
+        assert!(registry.find_submission("different", &config).is_none());
+        assert!(
+            registry
+                .ensure_submission_allowed("dataset-digest", &config, false)
+                .is_err()
+        );
+        assert!(
+            registry
+                .ensure_submission_allowed("dataset-digest", &config, true)
+                .is_ok()
+        );
+    }
+
+    #[test]
+    fn provider_error_is_persisted_as_failed_with_diagnostics() {
+        let mut registry = AdapterRegistry::default();
+        registry.add(make_adapter("formal", "ft-001", "submitted"));
+        let job: FineTuneJob = serde_json::from_value(serde_json::json!({
+            "id": "ft-001",
+            "status": "error",
+            "updated_at": "2026-08-17T12:00:00Z",
+            "events": [{"message": "dataset rejected"}]
+        }))
+        .unwrap();
+        assert!(registry.update_from_job(&job));
+        assert_eq!(registry.adapters[0].status, "failed");
+        assert_eq!(registry.adapters[0].provider_status, "error");
+        assert_eq!(
+            registry.adapters[0].provider_diagnostics,
+            ["dataset rejected"]
+        );
+    }
+
+    #[test]
+    fn resume_skips_only_exact_duplicates_and_force_never_skips() {
+        let mut registry = AdapterRegistry::default();
+        registry.add(make_adapter("formal", "ft-001", "submitted"));
+        let config = registry.adapters[0].config_sha256.clone();
+        assert_eq!(
+            registry
+                .submission_decision("dataset-digest", &config, true, false)
+                .unwrap(),
+            SubmissionDecision::SkipExact {
+                job_id: "ft-001".to_string(),
+                status: "submitted".to_string()
+            }
+        );
+        assert!(
+            registry
+                .submission_decision("dataset-digest", &config, false, false)
+                .is_err()
+        );
+        assert_eq!(
+            registry
+                .submission_decision("dataset-digest", &config, false, true)
+                .unwrap(),
+            SubmissionDecision::Submit
+        );
+        assert_eq!(
+            registry
+                .submission_decision("other-dataset", &config, true, false)
+                .unwrap(),
+            SubmissionDecision::Submit
+        );
     }
 }

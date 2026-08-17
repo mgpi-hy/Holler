@@ -97,15 +97,15 @@ Three layers, three different jobs, none of them naming the emotion directly. Sh
 
 HOOT (Harvest, Observe, Organize, Train) is the pre-pipeline. It takes a curated literary corpus and produces everything the runtime needs: register definitions, pacing profiles, beat templates, and trained LoRA adapters. Run once per corpus.
 
-### Step 1: Corpus Ingestion (hoot-corpus)
+### Step 1: Corpus export (`holler-corpus`)
 
-Rust crate. Ingests plain text, Gutenberg, Standard Ebooks, or raw directories. Paragraph-level chunking with dialogue grouping and CRLF normalization. RON storage on disk. JSON export for Python tools.
+Rust crate. Ingests plain text, Gutenberg text, or raw directories. Paragraph-level chunking uses CRLF normalization and deterministic IDs. RON remains the corpus store; `export-bundle` emits the legacy analysis JSON plus provenance-complete JSONL with work order, true neighbors, source, and explicit rights metadata.
 
-Each paragraph gets an ID encoding work name and position: `blood_meridian_0042`. The position suffix drives all downstream ordering.
+Narrative order comes from the stored work paragraph sequence and exported index/neighbor fields, never from lexical paragraph-ID order.
 
-### Step 2: Stylometric Analysis (hoot_ml/stylometry)
+### Step 2: Split and stylometric analysis (`holler_ml.training`, `holler_ml.stylometry`)
 
-Python module. 32 features per paragraph via spaCy, LexicalRichness, TextDescriptives, and pysyllables:
+Complete works and near-duplicate components receive deterministic train, validation, or test assignments before any learned fit. The Python analyzer then computes 32 features per paragraph via spaCy, LexicalRichness, TextDescriptives, and pysyllables:
 
 - Sentence-level: count, mean/median/variance/min/max length
 - Vocabulary: TTR, MTLD, Yule's K, hapax ratio, MATTR, HD-D
@@ -114,42 +114,46 @@ Python module. 32 features per paragraph via spaCy, LexicalRichness, TextDescrip
 - Rhythm: mean syllables per word, sentence rhythm variance (CV of per-sentence syllable density)
 - Readability: Flesch-Kincaid, Coleman-Liau, POS ratios (noun, verb, adj, adv), lexical density
 
-### Step 3: Semantic Embedding (hoot_ml/embedding)
+### Step 3: Semantic embedding (`holler_ml.embedding`)
 
-Sentence-transformers MiniLM, 384 dimensions. GPU-accelerated via Colab notebook (47K paragraphs in under a minute on a T4). The embeddings capture what paragraphs are about; the stylometry captures how they sound.
+The repository includes a minimal, byte-locked `sentence-transformers/all-MiniLM-L6-v2` snapshot at revision `1110a243fdf4706b3f48f1d95db1a4f5529b4d41` through Git LFS. It produces 384-dimensional vectors and truncates after 256 word pieces. Normal operation resolves and verifies this local snapshot offline; there is no Colab exchange or mutable-model fallback.
 
-### Step 4: Dual-Axis Clustering (hoot_ml/clustering)
+### Step 4: Dual-axis clustering (`holler_ml.clustering`)
 
 UMAP dimensionality reduction, HDBSCAN clustering, on both axes independently:
 
 - **Semantic axis**: cosine metric, 30d reduction. Clusters paragraphs by content/topic.
-- **Stylometric axis**: euclidean metric, 5d reduction on raw (non-PCA) features. Clusters paragraphs by prose shape.
+- **Stylometric axis**: euclidean metric, dimension chosen from training-row count/features unless explicitly audited. Clusters paragraphs by prose shape.
 
 Cross-reference produces register candidates: (semantic cluster, stylometric cluster) pairs where content and style co-occur. Automated register labeling names each register by its distinguishing features (e.g., "academic," "parenthetical," "fragmented-repetitive"). All registers fine-tune Qwen 3.5 27B. An earlier design routed by complexity to 2B/4B/9B; that was abandoned because Together AI serverless LoRA only serves models ≤8B, and the 27B class produced qualitatively better prose on the literary corpus. Production runs on dedicated 2×H100 endpoints with per-register adapters on a unified 27B base.
 
-The clustering engine uses multi-threaded UMAP and HDBSCAN. A parameter sweep script runs UMAP once (expensive), then sweeps HDBSCAN parameters (cheap) across 175+ configurations to find the optimal cluster counts.
+Scaler, reduction, HDBSCAN, centroids, register discovery, labels, and profiles fit training rows only. Held-out rows are transformed and assigned to nearest training centroids. UMAP/HDBSCAN run with `n_jobs = 1` for reproducibility. The stage exports all-split assignments, train-only fit IDs, runtime RON profiles, an equivalent JSON profile used by mirrored-data quality scoring, fit state, coverage report, and a hash manifest.
 
-### Step 5: Pacing Profiles (hoot_ml/pacing)
+### Step 5: Pacing profiles (`holler_ml.pacing`)
 
-Per-work pacing curves: each of four features (sentence length, vocabulary richness, syntactic complexity, clause density) smoothed across normalized position, plus velocity (first derivative). Works cluster by pacing shape.
+Per-work pacing curves: each of four features (sentence length, vocabulary richness, syntactic complexity, clause density) smoothed across normalized position, plus velocity (first derivative). Works cluster by pacing shape. The stage materializes individual JSON files in the exact Rust `PacingProfile` shape and writes its manifest last.
 
-### Step 6: Beat Extraction (hoot_ml/beats)
+### Step 6: Beat extraction (`holler_ml.beats`)
 
-Claude CLI (Sonnet) reads complete works and extracts beat sequences as JSON. Parallel execution with configurable workers. Long works (500+ paragraphs) are sampled: 40% start, 20% middle, 40% end. Beat templates computed per desire type by averaging normalized positions across works.
+An exact configured Claude model reads works and extracts beat sequences as JSON. Failures invalidate stale success state and fail the stage unless an explicitly non-production partial mode is requested. Materialization emits an analysis artifact plus individual JSON files in the exact Rust `BeatTemplate` shape; the manifest records source/model/output hashes and is written last.
 
-### Step 7: Training Data Synthesis (hoot-synth)
+### Step 7: Mirrored training data (`holler-synth`, `holler_ml.training`)
 
-Rust crate. Claude rewrites corpus paragraphs into the drafter's voice (whatever the current drafter prompt produces). Training pairs: [drafter-voice paragraph → original corpus paragraph]. The LoRA learns the delta: how to transform the drafter's default prose into the target register's voice.
+The Rust generator first extracts content using true same-work neighbors, then renders a neutral/current-drafter-like focal input without target author, title, register label, profile, or phrasing instructions. Canonical one-way pairs are `[synthetic drafter-like paragraph -> original human paragraph]`. Generated prose is never a target.
 
-Flanking context (preceding and following paragraphs) is included so the LoRA learns to edit in context, not in isolation.
+Atomic per-pair JSON records retain provenance, attempts, prompt/model/config hashes, usage, quality, and reviews. Python validation applies calibrated semantic/lexical/length gates, preservation/anomaly/duplicate checks, a positive target-over-input train-profile style delta, contamination scans, and retention reporting. Provider JSONL uses the exact runtime system/user/assistant envelope with focal input only. Splits remain work/component grouped and assistant targets alone contribute loss.
 
-### Step 8: LoRA Training (hoot-lora)
+### Step 8: LoRA training (`holler-lora`)
 
-Rust crate. Together AI fine-tuning API client. One LoRA adapter per register, all on Qwen 3.5 27B. File upload, job submission, polling with timeout. Inference runs on dedicated 2×H100 endpoints (serverless multi-LoRA is limited to ≤8B models on Together). Endpoint names carry an 8-char hash suffix and must be addressed via the `name` field, not `model`.
+The strict Together client verifies global/per-register dataset manifests, uploads train and validation files, waits for preprocessing, and submits one adapter per register. The audited configuration is Qwen 3.5 27B, rank 32, alpha 64, 3 epochs, learning rate `2e-4`, seed 42, and `training_method = { method = sft, train_on_inputs = false }`. Dataset/config hashes are idempotency keys. Upload/submission requires both config opt-in and the explicit `hoot train --submit` command; lifecycle and diagnostics persist in `adapters.ron`.
 
-### Step 9: Validation (hoot-validate)
+### Step 9: Held-out validation (`holler-validate`)
 
-Rust crate. Pangram + GPTZero AI detection. Multi-detector aggregation (different training data = different failure modes = diagnostic signal). Calibration sweep infrastructure.
+The evaluator freezes global/sidecar/test/registry/profile hashes and compares base versus adapter on untouched work-level test pairs. It gates semantic, length/structure, and register-profile regression and produces deterministic blind A/B samples. Pangram/GPTZero remain optional diagnostics and cannot determine acceptance. Live inference requires `--live`, environment credentials, and hard sample/token/time caps.
+
+### Step 10: Runtime bundle
+
+Only a terminal passed validation report can authorize export. The bundle contains `registers.ron`, `register_profiles.ron`, `pacing_profiles.ron`, `beat_templates.ron`, `adapters.ron`, and `bundle-manifest.json`. Every input/output is hashed and runtime-shaped files are parsed before publication. Export writes to an explicit destination and never mutates an active story project or deploys an endpoint.
 
 ---
 
@@ -298,33 +302,34 @@ LoRA-powered prose transformation. Register routing. Loom-based candidate genera
 
 ## Codebase
 
-### Rust (6 workspace members)
+### Rust workspace
 
-| Crate | Purpose | Tests |
-|-------|---------|-------|
-| holler-core | Runtime pipeline: harness, ledger, loom, orchestrator, drafting, revision, editor | 180 |
-| holler-common | Shared pre-pipeline types, RON config | 15 |
-| holler-corpus | Text ingestion, chunking, JSON export | 16 |
-| holler-synth | Claude rewriting for training pairs | 10 |
-| holler-lora | Together AI fine-tuning client | 12 |
-| holler-validate | Detection runner, calibration | 6 |
+| Crate | Purpose |
+|-------|---------|
+| holler-core | Runtime pipeline: harness, ledger, loom, orchestrator, drafting, revision, editor |
+| holler-common | Shared identifiers, corpus/training types, revision contract, RON config |
+| holler-corpus | Text ingestion, chunking, ordered provenance export |
+| holler-synth | Neutral two-stage mirror generation and atomic pair store |
+| holler-lora | Verified Together training lifecycle and runtime export |
+| holler-validate | Frozen held-out evaluation and optional detector diagnostics |
 
-### Python (6 modules in holler_ml/)
+### Python (`holler_ml`)
 
-| Module | Purpose | Tests |
-|--------|---------|-------|
-| stylometry | 32-feature paragraph analyzer | ~25 |
-| embedding | Sentence-transformer vectors | ~5 |
-| clustering | Dual-axis UMAP+HDBSCAN, register discovery | ~25 |
-| pacing | Pacing curves, velocity, shape clustering | 32 |
-| beats | Beat extraction via Claude CLI, template computation | 22 |
-| detection | Pangram + GPTZero clients | ~5 |
+| Module | Purpose |
+|--------|---------|
+| hoot | Strict DAG orchestration, manifests, locks, paid gates |
+| training | Grouped split, mirror quality/review, deterministic assembly |
+| stylometry | 32-feature paragraph analyzer |
+| embedding | Pinned local sentence-transformer vectors |
+| clustering | Train-only dual-axis fit, held-out assignment, register discovery |
+| pacing | Pacing curves, velocity, shape clustering, runtime profiles |
+| beats | Beat extraction, analysis, runtime templates |
+| detection | Pangram + GPTZero clients used as optional diagnostics |
 
-**Total: 239 Rust tests, ~130 Python tests.**
-
-### Notebooks
-
-`notebooks/holler_embed_corpus.ipynb`: Colab notebook for GPU-accelerated embedding. 47K paragraphs in under a minute on a T4.
+Test counts are intentionally not embedded in the specification; CI is the
+authoritative current inventory. The historical embedding notebook is not a
+supported HOOT stage. The repository-local pinned model and
+`python -m holler_ml.embedding` are authoritative.
 
 ---
 
