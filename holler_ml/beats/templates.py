@@ -54,16 +54,20 @@ def compute_templates_by_desire_type(
 
         for bt in ALL_BEAT_TYPES:
             positions = []
+            works_with_beat = 0
             for work in works:
+                found = False
                 for beat in work.get("beats", []):
                     if beat["beat_type"] == bt:
                         positions.append(beat["normalized_position"])
+                        found = True
+                works_with_beat += int(found)
 
             if positions:
                 beat_stats[bt] = {
                     "mean_position": round(float(np.mean(positions)), 4),
                     "std_position": round(float(np.std(positions)), 4),
-                    "frequency": round(len(positions) / n_works, 4),
+                    "frequency": round(works_with_beat / n_works, 4),
                     "count": len(positions),
                 }
 
@@ -103,16 +107,20 @@ def compute_templates_by_pacing_cluster(
 
         for bt in ALL_BEAT_TYPES:
             positions = []
+            works_with_beat = 0
             for work in works:
+                found = False
                 for beat in work.get("beats", []):
                     if beat["beat_type"] == bt:
                         positions.append(beat["normalized_position"])
+                        found = True
+                works_with_beat += int(found)
 
             if positions:
                 beat_stats[bt] = {
                     "mean_position": round(float(np.mean(positions)), 4),
                     "std_position": round(float(np.std(positions)), 4),
-                    "frequency": round(len(positions) / n_works, 4),
+                    "frequency": round(works_with_beat / n_works, 4),
                     "count": len(positions),
                 }
 
